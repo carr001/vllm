@@ -205,7 +205,7 @@ class Worker:
                 generation_token = seq_data.get_last_token_id()
                 input_tokens.append(generation_token)
 
-                context_len = seq_data.get_len()
+                context_len = seq_data.get_len() # 当前序列的长度
                 position = context_len - 1
                 input_positions.append(position)
 
@@ -246,10 +246,10 @@ class Worker:
             seq_groups=seq_groups,
             seq_data=seq_data,
             prompt_lens=prompt_lens,
-            slot_mapping=slot_mapping_tensor,
+            slot_mapping=slot_mapping_tensor,# todo 这里的mapping每个token到物理gpu词槽的索引
             context_lens=context_lens_tensor,
             max_context_len=max_context_len,
-            block_tables=block_tables_tensor,
+            block_tables=block_tables_tensor,# todo 这里的block table实际上是物理block number
         )
         return tokens_tensor, positions_tensor, input_metadata
 

@@ -116,7 +116,7 @@ class PagedAttention(nn.Module):
             query.unsqueeze(0),
             key.unsqueeze(0),
             value.unsqueeze(0),
-            attn_bias=input_metadata.attn_bias[0],
+            attn_bias=input_metadata.attn_bias[0], # 核心：块对角掩码，实现请求间的隔离， 
             p=0.0,
             scale=self.scale,
         )

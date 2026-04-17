@@ -1,0 +1,109 @@
+@startuml
+package "vLLM Core" {
+    class AsyncLLMEngine {
+        +engine: LLMEngine
+        +request_tracker: RequestTracker
+        +generate()
+        +step()
+    }
+
+    class RequestTracker {
+        +_request_streams: Dict
+        +_new_requests: Queue
+        +_finished_requests: Queue
+        +add_request()
+        +process_request_output()
+    }
+
+    class LLMEngine {
+        +scheduler: Scheduler
+        +workers: List[Worker]
+        +model_config: ModelConfig
+        +cache_config: CacheConfig
+        +add_request()
+        +step()
+        +_schedule()
+        +_run_workers()
+    }
+
+    class Scheduler {
+        +block_manager: BlockSpaceManager
+        +waiting: List[SequenceGroup]
+        +running: List[SequenceGroup]
+        +swapped: List[SequenceGroup]
+        +schedule()
+        +add_seq_group()
+    }
+
+    class BlockSpaceManager {
+        +block_tables: Dict[int, List[PhysicalTokenBlock]]
+        +gpu_allocator: BlockAllocator
+        +cpu_allocator: BlockAllocator
+        +allocate()
+        +free()
+        +append_slot()
+        +fork()
+    }
+
+    class BlockAllocator {
+        +free_blocks: List[PhysicalTokenBlock]
+        +allocate()
+        +free()
+    }
+
+    class Worker {
+        +cache_engine: CacheEngine
+        +model: torch.nn.Module
+        +execute_model()
+        +init_cache_engine()
+    }
+
+    class CacheEngine {
+        +gpu_cache: List[Tensor]
+        +swap_in()
+        +swap_out()
+        +copy()
+    }
+}
+
+package "Data Structures" {
+    class SequenceGroup {
+        +request_id: str
+        +seqs: List[Sequence]
+        +sampling_params: SamplingParams
+    }
+
+    class Sequence {
+        +seq_id: int
+        +prompt: str
+        +status: SequenceStatus
+        +logical_token_blocks: List[LogicalTokenBlock]
+    }
+
+    class LogicalTokenBlock {
+        +block_number: int
+        +block_size: int
+        +token_ids: List[int]
+    }
+
+    class PhysicalTokenBlock {
+        +device: Device
+        +block_number: int
+        +block_size: int
+        +ref_count: int
+    }
+}
+
+AsyncLLMEngine *-- LLMEngine
+AsyncLLMEngine *-- RequestTracker
+LLMEngine *-- Scheduler
+LLMEngine o-- Worker
+Scheduler *-- BlockSpaceManager
+BlockSpaceManager *-- BlockAllocator
+BlockSpaceManager o-- PhysicalTokenBlock
+Scheduler o-- SequenceGroup
+SequenceGroup *-- Sequence
+Sequence *-- LogicalTokenBlock
+Worker *-- CacheEngine
+
+@enduml

@@ -51,7 +51,7 @@ class BlockAllocator:
 
 
 # Mapping: logical block number -> physical block.
-BlockTable = List[PhysicalTokenBlock]
+BlockTable = List[PhysicalTokenBlock]# todo 所谓的block table实际上是block list
 
 
 class BlockSpaceManager:
