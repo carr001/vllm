@@ -85,10 +85,10 @@ __global__ void single_query_cached_kv_attention_kernel(
   const int q_stride,
   const int kv_block_stride,
   const int kv_head_stride) {
-  constexpr int THREAD_GROUP_SIZE = MAX(WARP_SIZE / BLOCK_SIZE, 1);
-  constexpr int NUM_THREAD_GROUPS = NUM_THREADS / THREAD_GROUP_SIZE; // Note: This assumes THREAD_GROUP_SIZE divides NUM_THREADS
-  assert(NUM_THREADS % THREAD_GROUP_SIZE == 0);
-  constexpr int NUM_TOKENS_PER_THREAD_GROUP = (BLOCK_SIZE + WARP_SIZE - 1) / WARP_SIZE;
+  constexpr int QK_GROUP_SIZE = MAX(WARP_SIZE / BLOCK_SIZE, 1);
+  constexpr int NUM_QK_GROUPS = NUM_THREADS / QK_GROUP_SIZE; // Note: This assumes QK_GROUP_SIZE divides NUM_THREADS
+  assert(NUM_THREADS % QK_GROUP_SIZE == 0);
+  constexpr int NUM_TOKENS_PER_QK_GROUP = (BLOCK_SIZE + WARP_SIZE - 1) / WARP_SIZE;
   constexpr int NUM_WARPS = NUM_THREADS / WARP_SIZE;
   const int thread_idx = threadIdx.x;
   const int warp_idx = thread_idx / WARP_SIZE;
@@ -101,33 +101,33 @@ __global__ void single_query_cached_kv_attention_kernel(
   const float alibi_slope = alibi_slopes == nullptr ? 0.f : alibi_slopes[head_idx];
 
   // A vector type to store a part of a key or a query.
-  // The vector size is configured in such a way that the threads in a thread group
+  // The vector size is configured in such a way that the threads in a QK group
   // fetch or compute 16 bytes at a time.
-  // For example, if the size of a thread group is 4 and the data type is half,
+  // For example, if the size of a QK group is 4 and the data type is half,
   // then the vector size is 16 / (4 * sizeof(half)) == 2.
-  constexpr int VEC_SIZE = MAX(16 / (THREAD_GROUP_SIZE * sizeof(scalar_t)), 1);
+  constexpr int VEC_SIZE = MAX(16 / (QK_GROUP_SIZE * sizeof(scalar_t)), 1);
   using K_vec = typename Vec<scalar_t, VEC_SIZE>::Type;
   using Q_vec = typename Vec<scalar_t, VEC_SIZE>::Type;
 
-  constexpr int NUM_ELEMS_PER_THREAD = HEAD_SIZE / THREAD_GROUP_SIZE;
-  constexpr int NUM_VECS_PER_THREAD = NUM_ELEMS_PER_THREAD / VEC_SIZE;
+  constexpr int NUM_HEAD_ELEMS_PER_THREAD = HEAD_SIZE / QK_GROUP_SIZE;
+  constexpr int NUM_HEAD_VECS_PER_THREAD = NUM_HEAD_ELEMS_PER_THREAD / VEC_SIZE;
 
-  const int thread_group_idx = thread_idx / THREAD_GROUP_SIZE;
-  const int thread_group_offset = thread_idx % THREAD_GROUP_SIZE;
+  const int qk_group_idx = thread_idx / QK_GROUP_SIZE;
+  const int qk_group_offset = thread_idx % QK_GROUP_SIZE;
 
   // Load the query to registers.
-  // Each thread in a thread group has a different part of the query.
-  // For example, if the the thread group size is 4, then the first thread in the group
+  // Each thread in a QK group has a different part of the query.
+  // For example, if the QK group size is 4, then the first thread in the group
   // has 0, 4, 8, ... th vectors of the query, and the second thread has 1, 5, 9, ...
   // th vectors of the query, and so on.
   // NOTE(woosuk): Because q is split from a qkv tensor, it may not be contiguous.
   // 定位到第 seq_idx 个序列、第 head_idx 个头的 Query 起始地址
   const scalar_t* q_ptr = q + seq_idx * q_stride + head_idx * HEAD_SIZE;
-  __shared__ Q_vec q_vecs[THREAD_GROUP_SIZE][NUM_VECS_PER_THREAD];
+  __shared__ Q_vec q_vecs[QK_GROUP_SIZE][NUM_HEAD_VECS_PER_THREAD];
 #pragma unroll
-  for (int i = thread_group_idx; i < NUM_VECS_PER_THREAD; i += NUM_THREAD_GROUPS) {
-    const int vec_idx = thread_group_offset + i * THREAD_GROUP_SIZE;
-    q_vecs[thread_group_offset][i] = *reinterpret_cast<const Q_vec*>(q_ptr + vec_idx * VEC_SIZE);
+  for (int i = qk_group_idx; i < NUM_HEAD_VECS_PER_THREAD; i += NUM_QK_GROUPS) {
+    const int vec_idx = qk_group_offset + i * QK_GROUP_SIZE;
+    q_vecs[qk_group_offset][i] = *reinterpret_cast<const Q_vec*>(q_ptr + vec_idx * VEC_SIZE);
   }
   __syncthreads(); // TODO(naed90): possible speedup if this is replaced with a memory wall right before we use q_vecs
 
@@ -138,8 +138,8 @@ __global__ void single_query_cached_kv_attention_kernel(
   // Workspace for reduction.
   __shared__ float red_smem[2 * NUM_WARPS];
 
-  // x == THREAD_GROUP_SIZE * VEC_SIZE
-  // Each thread group fetches x elements from the key at a time.
+  // x == QK_GROUP_SIZE * VEC_SIZE
+  // Each QK group fetches x elements from the key at a time.
   constexpr int x = 16 / sizeof(scalar_t);
   float qk_max = -FLT_MAX;
 
@@ -149,39 +149,39 @@ __global__ void single_query_cached_kv_attention_kernel(
 
   // Iterate over the key blocks.
   // Each warp fetches a block of keys for each iteration.
-  // Each thread group in a warp fetches a key from the block, and computes
+  // Each QK group in a warp fetches a key from the block, and computes
   // dot product with the query.
   for (int block_idx = warp_idx; block_idx < num_blocks; block_idx += NUM_WARPS) {
     const int physical_block_number = block_table[block_idx];
 
     // Load a key to registers.
-    // Each thread in a thread group has a different part of the key.
-    // For example, if the the thread group size is 4, then the first thread in the group
+    // Each thread in a QK group has a different part of the key.
+    // For example, if the QK group size is 4, then the first thread in the group
     // has 0, 4, 8, ... th vectors of the key, and the second thread has 1, 5, 9, ... th
     // vectors of the key, and so on.
-    for (int i = 0; i < NUM_TOKENS_PER_THREAD_GROUP; i++) {
-      const int physical_block_offset = (thread_group_idx + i * WARP_SIZE) % BLOCK_SIZE;
+    for (int i = 0; i < NUM_TOKENS_PER_QK_GROUP; i++) {
+      const int physical_block_offset = (qk_group_idx + i * WARP_SIZE) % BLOCK_SIZE;
       const int token_idx = block_idx * BLOCK_SIZE + physical_block_offset;
-      K_vec k_vecs[NUM_VECS_PER_THREAD];
+      K_vec k_vecs[NUM_HEAD_VECS_PER_THREAD];
 
 #pragma unroll
-      for (int j = 0; j < NUM_VECS_PER_THREAD; j++) {
+      for (int j = 0; j < NUM_HEAD_VECS_PER_THREAD; j++) {
         const scalar_t* k_ptr = k_cache + physical_block_number * kv_block_stride
                                         + kv_head_idx * kv_head_stride
                                         + physical_block_offset * x;
-        const int vec_idx = thread_group_offset + j * THREAD_GROUP_SIZE;
+        const int vec_idx = qk_group_offset + j * QK_GROUP_SIZE;
         const int offset1 = (vec_idx * VEC_SIZE) / x;
         const int offset2 = (vec_idx * VEC_SIZE) % x;
         k_vecs[j] = *reinterpret_cast<const K_vec*>(k_ptr + offset1 * BLOCK_SIZE * x + offset2);
       }
 
       // Compute dot product.
-      // This includes a reduction across the threads in the same thread group.
-      float qk = scale * Qk_dot<scalar_t, THREAD_GROUP_SIZE>::dot(q_vecs[thread_group_offset], k_vecs);
+      // This includes a reduction across the threads in the same QK group.
+      float qk = scale * Qk_dot<scalar_t, QK_GROUP_SIZE>::dot(q_vecs[qk_group_offset], k_vecs);
       // Add the ALiBi bias if slopes are given.
       qk += (alibi_slope != 0) ? alibi_slope * (token_idx - context_len + 1) : 0;
 
-      if (thread_group_offset == 0) {
+      if (qk_group_offset == 0) {
         // Store the partial reductions to shared memory.
         // NOTE(woosuk): It is required to zero out the masked logits.
         const bool mask = token_idx >= context_len;
@@ -194,9 +194,9 @@ __global__ void single_query_cached_kv_attention_kernel(
 
   // Perform reduction across the threads in the same warp to get the
   // max qk value for each "warp" (not across the thread block yet).
-  // The 0-th thread of each thread group already has its max qk value.
+  // The 0-th thread of each QK group already has its max qk value.
 #pragma unroll
-  for (int mask = WARP_SIZE / 2; mask >= THREAD_GROUP_SIZE; mask /= 2) {
+  for (int mask = WARP_SIZE / 2; mask >= QK_GROUP_SIZE; mask /= 2) {
     qk_max = fmaxf(qk_max, __shfl_xor_sync(uint32_t(-1), qk_max, mask));
   }
   if (lane == 0) {
@@ -382,8 +382,8 @@ void single_query_cached_kv_attention_launcher(
   int kv_block_stride = key_cache.stride(0);
   int kv_head_stride = key_cache.stride(1);
 
-  int thread_group_size = MAX(WARP_SIZE / BLOCK_SIZE, 1);
-  assert(head_size % thread_group_size == 0);
+  int qk_group_size = MAX(WARP_SIZE / BLOCK_SIZE, 1);
+  assert(head_size % qk_group_size == 0);
 
   // NOTE: alibi_slopes is optional.
   const float* alibi_slopes_ptr = alibi_slopes ?
