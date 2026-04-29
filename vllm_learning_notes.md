@@ -2471,3 +2471,596 @@ q_vecs[1][0..15] = vec 1, 3, 5, ..., 31  (奇数向量)
 
 所有 64 个线程组后续都要用同一个 Query 与不同 K token 做点积。
 通过共享内存避免重复全局内存访问（全局 ~400 cycles vs 共享 ~20 cycles）。
+
+---
+
+## Q: 共享内存加载一个头时，会用几个 warp？以 [BLOCK_SIZE=4, NUM_THREADS=32, HEAD_SIZE=128] 为例
+
+**问题：** 共享内存加载一个头时，会用几个 warp？以 [4, 32, 128] 为例。
+
+**回答：**
+
+### 关键常量推导
+
+假设数据类型为 **half (FP16)**，`sizeof(scalar_t) = 2`。
+
+| 常量 | 公式 | 值 |
+|---|---|---|
+| `WARP_SIZE` | 固定 | **32** |
+| `THREAD_GROUP_SIZE` | `MAX(WARP_SIZE / BLOCK_SIZE, 1)` = `MAX(32/4, 1)` | **8** |
+| `NUM_THREADS` | 模板参数 | **32** |
+| `NUM_THREAD_GROUPS` | `NUM_THREADS / THREAD_GROUP_SIZE` = `32 / 8` | **4** |
+| `NUM_WARPS` | `NUM_THREADS / WARP_SIZE` = `32 / 32` | **1** |
+| `VEC_SIZE` | `MAX(16 / (THREAD_GROUP_SIZE * sizeof(half)), 1)` = `MAX(16 / (8*2), 1)` | **1** |
+| `NUM_ELEMS_PER_THREAD` | `HEAD_SIZE / THREAD_GROUP_SIZE` = `128 / 8` | **16** |
+| `NUM_VECS_PER_THREAD` | `NUM_ELEMS_PER_THREAD / VEC_SIZE` = `16 / 1` | **16** |
+
+### 加载 Q 到共享内存的过程
+
+- 共享内存 `q_vecs` 的大小：`[8][16]`，即 **8 × 16 = 128** 个 `Q_vec`（每个 `Q_vec` 是 1 个 half 元素）
+- 循环：`for (int i = thread_group_idx; i < 16; i += 4)`
+  - 每个线程的 `thread_group_idx` 范围是 `0, 1, 2, 3`（共 4 个 thread group）
+  - 每个线程迭代 4 次（`i = thread_group_idx, +4, +8, +12`）
+
+### 结论
+
+**答案：1 个 warp。**
+
+- `NUM_THREADS = 32`，`WARP_SIZE = 32`，所以 `NUM_WARPS = 1`
+- 整个 block 只有 **1 个 warp**（32 个线程），所有 32 个线程都属于同一个 warp
+- 这 32 个线程被分成 **4 个 thread group**（每组 8 个线程）
+- 加载 Q 时，所有 32 个线程（即这唯一的 1 个 warp）**全部参与**加载
+
+### 加载的数据量验证
+
+- 每个线程每次迭代加载 1 个 `Q_vec`（= 1 个 half = 2 字节）
+- 32 个线程 × 4 次迭代 = **128 次加载**，恰好覆盖 128 个元素 ✅
+
+---
+
+## Q: 以 BLOCK_SIZE=16, NUM_THREADS=128 为例，加载 Q 用几个 warp？
+
+**问题：** 以 BLOCK_SIZE=16, NUM_THREADS=128 为例。
+
+**回答：**
+
+### 关键常量推导
+
+| 常量 | 公式 | 值 |
+|---|---|---|
+| `THREAD_GROUP_SIZE` | `MAX(32/16, 1)` | **2** |
+| `NUM_THREAD_GROUPS` | `128 / 2` | **64** |
+| `NUM_WARPS` | `128 / 32` | **4** |
+| `VEC_SIZE` | `MAX(16 / (2*2), 1)` | **4** |
+| `NUM_ELEMS_PER_THREAD` | `128 / 2` | **64** |
+| `NUM_VECS_PER_THREAD` | `64 / 4` | **16** |
+
+### 加载 Q 到共享内存的过程
+
+- 共享内存 `q_vecs` 大小：`[2][16]`，即 **2 × 16 = 32** 个 `Q_vec`
+- 每个 `Q_vec` = 4 个 half 元素 = **8 字节**
+- 共享内存总量：32 × 8 = **256 字节** = 128 个 half 元素 ✅
+
+### 循环分析
+
+- `thread_group_idx` 范围：`0 ~ 63`（共 64 个 thread group）
+- 循环条件：`i < 16`，步长 `+= 64`
+- `thread_group_idx` 为 0~15 的线程组：循环执行 **1 次**
+- `thread_group_idx` 为 16~63 的线程组：循环执行 **0 次**
+
+### 哪些线程实际参与了加载？
+
+- 只有前 16 个 thread group（`thread_idx` 0~31）实际执行了加载
+- 参与加载的线程数 = 16 × 2 = **32 个线程**
+- `thread_idx` 0~31 恰好是 **warp 0**
+
+### 结论
+
+> **只有 1 个 warp（warp 0）实际参与了 Q 的加载。** 其余 3 个 warp 空转等待 `__syncthreads()`。
+
+### 加载数据量验证
+
+- `thread_group_offset=0` 的线程填充 `q_vecs[0][0..15]`（64 个元素）
+- `thread_group_offset=1` 的线程填充 `q_vecs[1][0..15]`（64 个元素）
+- 合计 128 个元素 ✅
+
+---
+
+## Q: 加载 Q 的逻辑是不是可以优化？
+
+**问题：** 这个逻辑是不是可以优化下？
+
+**回答：**
+
+### 当前问题
+
+以 `BLOCK_SIZE=16, NUM_THREADS=128` 为例，只有 warp 0 在干活，其余 3 个 warp 空转。
+
+### 优化方案
+
+用 `thread_idx` 而非 `thread_group_idx` 来分配加载任务，让所有线程都参与加载：
+
+```cuda
+// 优化后：所有线程均匀参与加载
+constexpr int NUM_Q_VECS = THREAD_GROUP_SIZE * NUM_VECS_PER_THREAD;  // 总共要加载的 vec 数
+for (int i = thread_idx; i < NUM_Q_VECS; i += NUM_THREADS) {
+    const int tg_offset = i % THREAD_GROUP_SIZE;
+    const int vec_i = i / THREAD_GROUP_SIZE;
+    const int vec_idx = tg_offset + vec_i * THREAD_GROUP_SIZE;
+    q_vecs[tg_offset][vec_i] = *reinterpret_cast<const Q_vec*>(q_ptr + vec_idx * VEC_SIZE);
+}
+```
+
+### 不同配置下的线程利用率对比
+
+| 配置 | `THREAD_GROUP_SIZE` | 总 Q_vec 数 | `NUM_THREAD_GROUPS` | 优化前参与线程 | 优化后参与线程 |
+|---|---|---|---|---|---|
+| BLOCK_SIZE=4 | 8 | 128 | 16 | 128（全部） | 128（全部） |
+| BLOCK_SIZE=16 | 2 | 32 | 64 | 32 | 32 |
+| BLOCK_SIZE=32 | 1 | 16 | 128 | 16 | 16 |
+
+### 结论
+
+1. **当前写法在功能上没有问题**，不同配置下的线程利用率也是合理的
+2. 用 `thread_idx` 替代 `thread_group_idx` 做索引，可以让加载线程**均匀分布在所有 warp 中**
+3. **更有价值的优化**是把 `__syncthreads()` 延迟到真正读取 `q_vecs` 之前（代码中已有 TODO 标注）
+4. Q 加载只执行一次，不是性能瓶颈
+
+---
+
+## Q: 为什么不能 128 个 Q_vec 平分给 4 个 warp？
+
+**问题：** 为什么不能 128 个 Q_vec 平分给 4 个 warp，让每个 warp 的每个线程都负责一个加载动作？
+
+**回答：**
+
+### 关键澄清
+
+不是 128 个 Q_vec，是 **32 个 Q_vec**。HEAD_SIZE=128 是 128 个 **half 元素**，但 `VEC_SIZE=4`，4 个 half 打包成 1 个 Q_vec，所以只有 **2 × 16 = 32 个 Q_vec**。
+
+### 32 个 Q_vec 能不能让 4 个 warp 都参与？
+
+技术上可以，但只有 32 个 Q_vec，128 个线程怎么分都有 96 个空闲。
+
+### 为什么当前代码只让 warp 0 加载？
+
+因为用 `thread_group_idx` 做索引，天然和后续 QK 计算的数据布局**完全对齐**——每个 thread group 加载的 Q 数据，正好是它后续计算时需要的数据，避免了数据重排。
+
+### 不同配置下的利用率
+
+| 配置 | THREAD_GROUP_SIZE | NUM_THREAD_GROUPS | NUM_VECS_PER_THREAD | 总 Q_vec 数 | 利用率 |
+|---|---|---|---|---|---|
+| BLOCK_SIZE=4, NUM_THREADS=128 | 8 | 16 | 16 | 128 | **100%** ✅ |
+| BLOCK_SIZE=4, NUM_THREADS=32 | 8 | 4 | 16 | 128 | **每线程4次迭代** ✅ |
+| BLOCK_SIZE=16, NUM_THREADS=128 | 2 | 64 | 16 | 32 | **25%** ❌ |
+| BLOCK_SIZE=32, NUM_THREADS=128 | 1 | 128 | 16 | 16 | **12.5%** ❌ |
+
+### 结论
+
+- 根本原因：循环用 `thread_group_idx` 做索引是为了让加载的数据布局和后续 QK 点积计算时的访问模式完全对齐
+- Q 加载只发生一次，不在内循环中，不是性能瓶颈
+
+---
+
+## Q: q_vecs[2][16] 当前代码逻辑下，会用几个 warp？
+
+**问题：** `__shared__ Q_vec q_vecs[THREAD_GROUP_SIZE][NUM_VECS_PER_THREAD]; // [2][16]`，当前代码逻辑下，会用几个 warp？
+
+**回答：**
+
+以 **BLOCK_SIZE=16, NUM_THREADS=128, HEAD_SIZE=128, FP16** 为例：
+
+### 加载循环分析
+
+```cuda
+for (int i = thread_group_idx; i < NUM_VECS_PER_THREAD; i += NUM_THREAD_GROUPS)
+```
+
+代入：`for (int i = thread_group_idx; i < 16; i += 64)`
+
+- `thread_group_idx` = `thread_idx / 2`，范围 0~63
+- 只有 `thread_group_idx` 为 **0~15** 的线程组能进入循环
+- 对应 `thread_idx` 0~31 → **warp 0**
+
+### 结论
+
+> **只用了 1 个 warp（warp 0，32 个线程）。**
+
+具体分工：
+
+| 线程 | thread_group_idx | thread_group_offset | 写入位置 |
+|---|---|---|---|
+| thread 0 | 0 | 0 | `q_vecs[0][0]` |
+| thread 1 | 0 | 1 | `q_vecs[1][0]` |
+| thread 2 | 1 | 0 | `q_vecs[0][1]` |
+| thread 3 | 1 | 1 | `q_vecs[1][1]` |
+| ... | ... | ... | ... |
+| thread 30 | 15 | 0 | `q_vecs[0][15]` |
+| thread 31 | 15 | 1 | `q_vecs[1][15]` |
+
+32 个线程，每个加载 1 个 Q_vec（8 字节），一次循环迭代就填满了整个 `q_vecs[2][16]`。warp 1/2/3 在 Q 加载阶段完全空闲。
+
+---
+
+## Q: 变量命名优化
+
+**问题：** 当前实现下，这几个变量名字有点不太好理解，看有没有更好理解的命名？
+
+**回答：**
+
+### 命名方案
+
+| 原名 | 新名 | 含义 |
+|---|---|---|
+| `THREAD_GROUP_SIZE` | `QK_GROUP_SIZE` | 协作计算一个 QK 点积的线程数 |
+| `NUM_THREAD_GROUPS` | `NUM_QK_GROUPS` | QK 协作组的总数 |
+| `NUM_TOKENS_PER_THREAD_GROUP` | `NUM_TOKENS_PER_QK_GROUP` | 每个 QK 组在一个 block 中处理的 token 数 |
+| `NUM_ELEMS_PER_THREAD` | `NUM_HEAD_ELEMS_PER_THREAD` | 每个线程在 head 维度上负责的标量元素数 |
+| `NUM_VECS_PER_THREAD` | `NUM_HEAD_VECS_PER_THREAD` | 每个线程在 head 维度上负责的向量数 |
+| `thread_group_idx` | `qk_group_idx` | 当前线程所属的 QK 组编号 |
+| `thread_group_offset` | `qk_group_offset` | 当前线程在 QK 组内的偏移 |
+| `thread_group_size`（launcher） | `qk_group_size` | launcher 中的运行时 QK 组大小 |
+
+命名好处：
+1. `QK_GROUP` 直接表明了分组的**目的**——协作计算 QK 点积
+2. `NUM_HEAD_ELEMS_PER_THREAD` / `NUM_HEAD_VECS_PER_THREAD` 明确了是 head 维度上的分配
+3. 注释中的 `thread group` 也同步更新为 `QK group`
+
+已在 `csrc/attention/attention_kernels.cu` 中完成所有重命名。
+
+---
+
+## Q: 以 [BLOCK_SIZE=4, NUM_THREADS=32, HEAD_SIZE=128] 为例，简化 kernel 实现
+
+**问题：** 为了方便理解，通过最开始的那个例子，简化下实现。以 [BLOCK_SIZE=4, NUM_THREADS=32, HEAD_SIZE=128]（[4, 32, 128]）为例。
+
+**回答：**
+
+### 常量全部代入后的值
+
+假设 FP16（`sizeof(half) = 2`）。
+
+| 常量 | 公式 | 值 |
+|---|---|---|
+| `QK_GROUP_SIZE` | `MAX(32/4, 1)` | **8** |
+| `NUM_QK_GROUPS` | `32 / 8` | **4** |
+| `NUM_TOKENS_PER_QK_GROUP` | `⌈4/32⌉` | **1** |
+| `NUM_WARPS` | `32 / 32` | **1** |
+| `VEC_SIZE` | `MAX(16/(8×2), 1)` | **1** |
+| `Q_vec / K_vec` | `Vec<half, 1>` | **half（1个元素）** |
+| `NUM_HEAD_ELEMS_PER_THREAD` | `128 / 8` | **16** |
+| `NUM_HEAD_VECS_PER_THREAD` | `16 / 1` | **16** |
+| `x` | `16 / 2` | **8** |
+| `V_VEC_SIZE` | `MIN(8, 4)` | **4** |
+| `V_vec` | `Vec<half, 4>` | **4个half = 8字节** |
+| `NUM_V_VECS_PER_ROW` | `4 / 4` | **1** |
+| `NUM_ROWS_PER_ITER` | `32 / 1` | **32** |
+| `NUM_ROWS_PER_THREAD` | `⌈128/32⌉` | **4** |
+
+### 线程组织
+
+- **1 个 warp**，32 个线程（thread 0~31）
+- 分成 **4 个 QK group**，每组 8 个线程
+  - QK group 0: thread 0~7
+  - QK group 1: thread 8~15
+  - QK group 2: thread 16~23
+  - QK group 3: thread 24~31
+
+### 简化后的完整 kernel（伪代码，所有常量已代入）
+
+```cuda
+// ============================================================
+// Grid: (num_heads, num_seqs)
+// Block: 32 threads (1 warp)
+// ============================================================
+// BLOCK_SIZE=4, NUM_THREADS=32, HEAD_SIZE=128, FP16
+// ============================================================
+
+__global__ void simplified_attention_kernel(
+  half* out,             // [num_seqs, num_heads, 128]
+  const half* q,         // [num_seqs, num_heads, 128]
+  const half* k_cache,   // [num_blocks, num_kv_heads, 16, 4, 8]
+                         //   即 head_size/x=128/8=16, block_size=4, x=8
+  const half* v_cache,   // [num_blocks, num_kv_heads, 128, 4]
+  ...
+) {
+  // ---- 线程身份 ----
+  const int thread_idx = threadIdx.x;        // 0~31
+  const int warp_idx = 0;                    // 只有 1 个 warp
+  const int lane = thread_idx;               // 等于 thread_idx
+  const int qk_group_idx = thread_idx / 8;   // 0~3 (哪个 QK 组)
+  const int qk_group_offset = thread_idx % 8; // 0~7 (组内偏移)
+
+  const int head_idx = blockIdx.x;
+  const int seq_idx = blockIdx.y;
+
+  // ============================================================
+  // 阶段 1: 加载 Query 到共享内存
+  // ============================================================
+  // 共享内存: q_vecs[8][16]，共 128 个 half（= 1 个 head）
+  // 每个 Q_vec 就是 1 个 half 元素（VEC_SIZE=1）
+  //
+  // 循环: for (i = qk_group_idx; i < 16; i += 4)
+  //   → 每个线程迭代 4 次 (i = qk_group_idx, +4, +8, +12)
+  //   → 32 个线程 × 4 次 = 128 次加载，覆盖全部 128 个元素
+  //
+  // 线程 t 在第 k 次迭代加载:
+  //   i = qk_group_idx + k*4
+  //   vec_idx = qk_group_offset + i * 8
+  //   q_vecs[qk_group_offset][i] = q_ptr[vec_idx]
+
+  const half* q_ptr = q + seq_idx * q_stride + head_idx * 128;
+  __shared__ half q_vecs[8][16];  // [QK_GROUP_SIZE][NUM_HEAD_VECS_PER_THREAD]
+
+  for (int i = qk_group_idx; i < 16; i += 4) {
+    int vec_idx = qk_group_offset + i * 8;
+    q_vecs[qk_group_offset][i] = q_ptr[vec_idx];
+  }
+  __syncthreads();
+
+  // 加载完成后，q_vecs 的布局:
+  // q_vecs[offset][i] 存储的是 q_ptr 中第 (offset + i*8) 个元素
+  // 即 head 的 128 个元素被交错存放:
+  //   q_vecs[0][0..15] = q[0], q[8], q[16], ..., q[120]
+  //   q_vecs[1][0..15] = q[1], q[9], q[17], ..., q[121]
+  //   ...
+  //   q_vecs[7][0..15] = q[7], q[15], q[23], ..., q[127]
+  //
+  // 这样设计是因为: 后续计算 QK 点积时，QK group 内的 8 个线程
+  // 各自持有 head 的 1/8 元素，协作完成一个完整的点积。
+  // thread_group_offset=k 的线程读取 q_vecs[k][0..15]，
+  // 恰好是 head 中第 k, k+8, k+16, ..., k+120 这 16 个元素。
+
+  // ============================================================
+  // 阶段 2: 计算 QK 点积 (遍历所有 K blocks)
+  // ============================================================
+  // 每个 warp 处理 1 个 KV block（只有 1 个 warp，所以逐个处理）
+  // 每个 KV block 有 4 个 token
+  // 每个 QK group 处理 1 个 token（NUM_TOKENS_PER_QK_GROUP=1）
+  // → 1 个 warp 有 4 个 QK group，恰好处理 1 个 block 的 4 个 token
+
+  float qk_max = -FLT_MAX;
+  float* logits = (float*)shared_mem;  // 存储所有 token 的 QK 分数
+
+  for (int block_idx = 0; block_idx < num_blocks; block_idx++) {
+    int phys_block = block_table[block_idx];
+
+    // 每个 QK group 处理 1 个 token (NUM_TOKENS_PER_QK_GROUP=1, 所以 i 只取 0)
+    int physical_block_offset = qk_group_idx % 4;  // 0~3，对应 block 内的 4 个 token
+    int token_idx = block_idx * 4 + physical_block_offset;
+
+    // 加载 K 向量: 每个线程加载 16 个 half 元素（NUM_HEAD_VECS_PER_THREAD=16）
+    half k_vecs[16];
+    for (int j = 0; j < 16; j++) {
+      // k_cache 布局: [num_blocks, num_kv_heads, 16, 4, 8]
+      //   维度含义: [block, head, head_size/x, block_size, x]
+      //   其中 x=8, head_size/x=16
+      int vec_idx = qk_group_offset + j * 8;  // 和 Q 的交错方式一致
+      int offset1 = vec_idx / 8;              // = j (第几个 x 分组)
+      int offset2 = vec_idx % 8;              // = qk_group_offset
+      k_vecs[j] = k_cache[phys_block * kv_block_stride
+                         + kv_head_idx * kv_head_stride
+                         + physical_block_offset * 8  // * x
+                         + offset1 * 4 * 8            // * block_size * x
+                         + offset2];
+    }
+
+    // 计算点积: 8 个线程协作完成 1 个 128 维点积
+    // 每个线程计算 16 个元素的部分和，然后组内 reduce
+    float partial_sum = 0.f;
+    for (int j = 0; j < 16; j++) {
+      partial_sum += (float)q_vecs[qk_group_offset][j] * (float)k_vecs[j];
+    }
+    // Qk_dot 内部: 8 个线程通过 __shfl_xor_sync 做 reduce
+    // mask=4: 线程 0↔4, 1↔5, 2↔6, 3↔7 交换并累加
+    // mask=2: 线程 0↔2, 1↔3 交换并累加
+    // mask=1: 线程 0↔1 交换并累加
+    // → 线程 0 (qk_group_offset==0) 得到完整的 128 维点积结果
+    float qk = scale * qk_dot_reduce_8threads(partial_sum);
+
+    if (qk_group_offset == 0) {
+      bool mask = token_idx >= context_len;
+      logits[token_idx] = mask ? 0.f : qk;
+      qk_max = mask ? qk_max : fmaxf(qk_max, qk);
+    }
+  }
+
+  // ============================================================
+  // 阶段 3: Softmax
+  // ============================================================
+  // 只有 1 个 warp，所以 warp 内 reduce 就是全局 reduce
+
+  // 3a. 求全局 max（warp 内 reduce）
+  // qk_group_offset==0 的线程（thread 0,8,16,24）有各自的 qk_max
+  // 先在 warp 内做 reduce:
+  //   mask=16: thread 0↔16, 8↔24
+  //   mask=8:  thread 0↔8
+  // 注意: mask >= QK_GROUP_SIZE=8 才执行，所以 mask=16,8 两轮
+  for (int mask = 16; mask >= 8; mask /= 2) {
+    qk_max = fmaxf(qk_max, __shfl_xor_sync(-1, qk_max, mask));
+  }
+  // 只有 1 个 warp，不需要跨 warp reduce
+  // 广播 qk_max 给所有线程
+  qk_max = __shfl_sync(-1, qk_max, 0);
+
+  // 3b. 计算 exp 和 sum
+  float exp_sum = 0.f;
+  for (int i = thread_idx; i < context_len; i += 32) {
+    float val = __expf(logits[i] - qk_max);
+    logits[i] = val;
+    exp_sum += val;
+  }
+  // block_sum: warp 内 reduce 求总和
+  exp_sum = warp_reduce_sum(exp_sum);
+
+  // 3c. 归一化
+  float inv_sum = 1.f / (exp_sum + 1e-6f);
+  for (int i = thread_idx; i < context_len; i += 32) {
+    logits[i] *= inv_sum;
+  }
+  __syncthreads();
+
+  // ============================================================
+  // 阶段 4: 计算 Attention × V
+  // ============================================================
+  // V_VEC_SIZE=4, NUM_V_VECS_PER_ROW=1, NUM_ROWS_PER_ITER=32, NUM_ROWS_PER_THREAD=4
+  //
+  // 关键理解:
+  //   NUM_V_VECS_PER_ROW=1 意味着每个线程一次加载一整行（4个token的V值）
+  //   NUM_ROWS_PER_ITER=32 意味着 32 个线程一次迭代覆盖 32 行
+  //   NUM_ROWS_PER_THREAD=4 意味着每个线程负责 4 行（4次迭代覆盖 128 行）
+  //
+  // 每个线程的 row 分配:
+  //   thread t 负责 row: t, t+32, t+64, t+96
+  //   例如 thread 0 → row 0, 32, 64, 96
+  //        thread 31 → row 31, 63, 95, 127
+
+  float accs[4] = {0, 0, 0, 0};  // 4 行的累加器
+
+  for (int block_idx = 0; block_idx < num_blocks; block_idx++) {
+    int phys_block = block_table[block_idx];
+
+    // 加载 logits 向量 (4 个 token 的 softmax 权重)
+    // NUM_V_VECS_PER_ROW=1, 所以 lane % 1 = 0, physical_block_offset = 0
+    // token_idx = block_idx * 4 + 0
+    int token_idx = block_idx * 4;
+    // 从 logits 中取出这 4 个 token 的权重，打包成 V_vec (4个half)
+    half4 logits_vec = convert_to_half4(logits[token_idx .. token_idx+3]);
+
+    const half* v_ptr = v_cache + phys_block * kv_block_stride
+                                + kv_head_idx * kv_head_stride;
+
+    for (int i = 0; i < 4; i++) {  // NUM_ROWS_PER_THREAD=4
+      int row_idx = lane + i * 32;  // lane/1 + i*32 = lane + i*32
+      if (row_idx < 128) {
+        // v_cache 布局: [num_blocks, num_kv_heads, 128, 4]
+        // v_ptr[row_idx * 4 + 0..3] 是第 row_idx 维、4 个 token 的 V 值
+        half4 v_vec = *(half4*)(v_ptr + row_idx * 4);
+
+        // 对最后一个 block，需要 mask 掉超出 context_len 的 token
+        if (block_idx == num_blocks - 1) {
+          for (int j = 0; j < 4; j++) {
+            if (token_idx + j >= context_len) v_vec[j] = 0;
+          }
+        }
+
+        // dot(logits_vec, v_vec): 4 个权重 × 4 个 V 值，得到加权和
+        accs[i] += dot(logits_vec, v_vec);
+      }
+    }
+  }
+
+  // ============================================================
+  // 阶段 5: Warp 内 Reduce（本例中不需要）
+  // ============================================================
+  // NUM_V_VECS_PER_ROW=1，所以 reduce 的 mask 从 0 开始，不执行任何操作
+  // 每个线程已经持有完整的行结果，无需 reduce
+
+  // ============================================================
+  // 阶段 6: 跨 Warp Reduce（本例中不需要）
+  // ============================================================
+  // NUM_WARPS=1，循环 for(i=1; i>1; i/=2) 不执行
+
+  // ============================================================
+  // 阶段 7: 写回结果
+  // ============================================================
+  // warp_idx==0（唯一的 warp），直接写回
+  // 每个线程写 4 个元素（对应它负责的 4 行）
+
+  half* out_ptr = out + seq_idx * num_heads * 128 + head_idx * 128;
+  for (int i = 0; i < 4; i++) {
+    int row_idx = lane + i * 32;
+    if (row_idx < 128) {
+      // lane % NUM_V_VECS_PER_ROW == lane % 1 == 0，条件恒成立
+      out_ptr[row_idx] = __float2half(accs[i]);
+    }
+  }
+}
+```
+
+### 整体流程图
+
+```
+32 个线程 (1 个 warp, 4 个 QK group)
+│
+├── 阶段 1: 加载 Q → 共享内存 q_vecs[8][16]
+│   32 个线程各迭代 4 次，加载 128 个 half 元素
+│
+├── 阶段 2: 遍历 K blocks，计算 QK 点积
+│   每个 block 有 4 个 token
+│   4 个 QK group 各处理 1 个 token
+│   每个 QK group 内 8 个线程协作完成 128 维点积
+│   结果存入 logits[] (shared memory)
+│
+├── 阶段 3: Softmax
+│   3a. warp 内 reduce 求 max
+│   3b. exp(logits - max)，warp 内 reduce 求 sum
+│   3c. 归一化 logits /= sum
+│
+├── 阶段 4: 遍历 V blocks，计算 Attention × V
+│   每个线程负责 4 行 (row t, t+32, t+64, t+96)
+│   每行一次加载 4 个 token 的 V 值 (half4)
+│   与 logits 权重做点积，累加到 accs[]
+│
+├── 阶段 5-6: Reduce（本配置下跳过）
+│   NUM_V_VECS_PER_ROW=1 → 无需 warp 内 reduce
+│   NUM_WARPS=1 → 无需跨 warp reduce
+│
+└── 阶段 7: 写回
+    每个线程写 4 个 half 到 out[]
+    32 线程 × 4 = 128 个元素 ✅
+```
+
+### 关键数字总结
+
+| 阶段 | 线程利用 | 每线程工作量 |
+|---|---|---|
+| Q 加载 | 32/32 = 100% | 4 次全局内存读取 |
+| QK 点积 | 32/32 = 100% | 每 block: 16 次乘加 + 3 轮 shuffle reduce |
+| Softmax | 32/32 = 100% | context_len/32 次 exp + reduce |
+| V 加权求和 | 32/32 = 100% | 每 block: 4 行 × 1 次 dot(half4) |
+| 写回 | 32/32 = 100% | 4 次全局内存写入 |
+
+> **这个配置 [4, 32, 128] 的特点是：只有 1 个 warp，所有线程 100% 利用，不需要任何跨 warp reduce，是最简洁的配置。**
+
+---
+
+## Q: 简化代码
+
+**问题：** 基于 [BLOCK_SIZE=4, NUM_THREADS=32, HEAD_SIZE=128, FP16] 配置，将 kernel 代码中所有模板常量代入，创建一个简化版的实际 CUDA 代码文件。
+
+**回答：**
+
+已创建简化版 kernel 文件：`csrc/attention/attention_kernels_simplified.cu`
+
+### 简化要点
+
+1. **消除所有模板参数**：`scalar_t` → `uint16_t`，`HEAD_SIZE` → `128`，`BLOCK_SIZE` → `4`，`NUM_THREADS` → `32`
+2. **消除所有 constexpr 常量**：直接代入具体数值，并在注释中标注原始常量名
+3. **消除所有类型别名**：`Q_vec`/`K_vec` → `uint16_t`，`V_vec`/`L_vec` → `uint2`，`Float_L_vec` → `Float4_`
+4. **简化控制流**：
+   - `NUM_WARPS=1` → `warp_idx` 恒为 0，跨 warp reduce 循环不执行
+   - `NUM_V_VECS_PER_ROW=1` → warp 内 V reduce 循环不执行
+   - `NUM_TOKENS_PER_QK_GROUP=1` → 内层循环只执行一次
+5. **每个阶段都有详细注释**，解释数据布局、线程分工、reduce 过程
+
+### 代码结构（7 个阶段）
+
+| 阶段 | 代码行为 | 关键数值 |
+|---|---|---|
+| Phase 1 | 加载 Q → `q_vecs[8][16]` | 32 线程 × 4 次 = 128 元素 |
+| Phase 2 | QK 点积 | 4 个 QK group 各处理 1 token/block |
+| Phase 3a | Reduce qk_max | 2 轮 shuffle (mask=16,8) |
+| Phase 3b | exp + sum | warp reduce |
+| Phase 3c | 归一化 | logits /= sum |
+| Phase 4 | Attention × V | 每线程 4 行 × dot(uint2) |
+| Phase 5-6 | Reduce（跳过） | NUM_V_VECS_PER_ROW=1, NUM_WARPS=1 |
+| Phase 7 | 写回 | 32 × 4 = 128 元素 |
+
+### 类型映射
+
+| 原始类型别名 | 实际类型 | 含义 |
+|---|---|---|
+| `Q_vec` / `K_vec` | `uint16_t` | 1 个 half 元素 |
+| `V_vec` / `L_vec` | `uint2` | 4 个 half 元素 (8 字节) |
+| `Float_L_vec` | `Float4_` = `{float2 x, float2 y}` | 4 个 float |
