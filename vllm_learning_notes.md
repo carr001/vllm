@@ -3064,3 +3064,93 @@ __global__ void simplified_attention_kernel(
 | `Q_vec` / `K_vec` | `uint16_t` | 1 个 half 元素 |
 | `V_vec` / `L_vec` | `uint2` | 4 个 half 元素 (8 字节) |
 | `Float_L_vec` | `Float4_` = `{float2 x, float2 y}` | 4 个 float |
+
+---
+
+## 会话 2026-05-10 · attention_kernels.cu 命名与 single_query 语义
+
+### Q1. `NUM_HEAD_ELEMS_PER_THREAD` 是不是叫做 `NUM_HEAD_ELEMS_PER_GROUP` 更合理？
+
+**问题背景**：在 `single_query_cached_kv_attention_kernel` 中有这两行：
+
+```cpp
+constexpr int QK_GROUP_SIZE = MAX(WARP_SIZE / BLOCK_SIZE, 1);
+constexpr int NUM_HEAD_ELEMS_PER_THREAD = HEAD_SIZE / QK_GROUP_SIZE;
+constexpr int NUM_HEAD_VECS_PER_THREAD  = NUM_HEAD_ELEMS_PER_THREAD / VEC_SIZE;
+```
+
+由于一个 QK group 里的多个线程协作处理 1 个 head，看起来 `HEAD_SIZE / QK_GROUP_SIZE` 是"group 内每份元素数"，疑似应叫 `PER_GROUP`。
+
+**结论**：保持现状 `PER_THREAD` 更准确，叫 `PER_GROUP` 反而会引起歧义。
+
+**分析**：
+
+| 视角 | 含义 | 是否准确 |
+|---|---|---|
+| `PER_THREAD`（现状） | 每个线程持有的 head 元素数 = `HEAD_SIZE / QK_GROUP_SIZE` | ✅ 与寄存器数组 `k_vecs[NUM_HEAD_VECS_PER_THREAD]` 长度严格对应 |
+| `PER_GROUP` | 每个 group 处理的 head 元素数 | ❌ 一个 QK group 实际处理整个 `HEAD_SIZE`（不是 `HEAD_SIZE/QK_GROUP_SIZE`） |
+| `PER_LANE_IN_GROUP` | group 内每"份"（每条 lane）的元素数 | ⭕ 严谨但冗长 |
+
+关键事实：**每个线程恰好属于且仅属于一个 QK group**，"每线程"和"group 内每一份"是 1:1 对应关系。但 CUDA 编程模型里"线程视角"是天然单位（同文件下方的 `NUM_ROWS_PER_THREAD` 也是这种风格），保持一致性更好。
+
+**代码佐证**：寄存器数组直接以此为长度——
+
+```cpp
+K_vec k_vecs[NUM_HEAD_VECS_PER_THREAD];
+#pragma unroll
+for (int j = 0; j < NUM_HEAD_VECS_PER_THREAD; j++) {
+  const int vec_idx = qk_group_offset + j * QK_GROUP_SIZE;
+  k_vecs[j] = *reinterpret_cast<const K_vec*>(...);
+}
+```
+`k_vecs[]` 是**单个线程的私有寄存器数组**，长度就是"每线程持有量"，命名为 `PER_THREAD` 与之严格对应。
+
+**可选改进**：与其改名，不如加注释点明 group 协作关系：
+
+```cpp
+// Within a QK group of QK_GROUP_SIZE threads cooperating on one head,
+// each thread holds HEAD_SIZE / QK_GROUP_SIZE elements (interleaved by VEC_SIZE).
+constexpr int NUM_HEAD_ELEMS_PER_THREAD = HEAD_SIZE / QK_GROUP_SIZE;
+```
+
+---
+
+### Q2. 调用这个函数时，一个 seq 只会有一个 token，对吗？
+
+**答案**：是的，**每个 seq 恒为 1 个 query token**。
+
+**三处证据**：
+
+**1. C++ kernel 的 query 形状是三维，没有 seq_len 维度** —— `csrc/attention/attention_kernels.cu` L75：
+```cpp
+const scalar_t* __restrict__ q,  // [num_seqs, num_heads, head_size]
+```
+若每 seq 多 token，形状应为 `[num_seqs, seq_len, num_heads, head_size]` 或 `[num_tokens, num_heads, head_size]`。
+
+**2. Grid 配置只有 `(num_heads, num_seqs)`，没有 token 维度** —— L406：
+```cpp
+dim3 grid(num_heads, num_seqs);
+```
+一个 CUDA block 处理"1 个 seq × 1 个 head"，没有 token 并行 → token 数恒为 1。
+
+**3. 函数名 `single_query` + Python 侧注释明确说是 generation 阶段** —— `vllm/model_executor/layers/attention.py` L135：
+```python
+def single_query_cached_kv_attention(...):
+    """PagedAttention for the generation tokens.
+    output: shape = [num_generation_tokens, num_heads, head_size]
+    query:  shape = [num_generation_tokens, num_heads, head_size]
+    """
+```
+Decode 阶段每步每 seq 只生成 1 个新 token，所以 `num_generation_tokens == num_seqs`。
+
+**vLLM 的 Prefill / Decode 分流**：
+
+| 阶段 | 输入 token 数（每 seq） | 用哪个 attention |
+|---|---|---|
+| Prefill（处理整段 prompt） | 多个 token | xformers / 标准 attention |
+| Decode（逐 token 自回归生成） | **恒为 1** | `single_query_cached_kv_attention`（本 kernel） |
+
+历史的 K/V 已经写进 paged 的 `k_cache` / `v_cache`，所以这个 kernel 只需拿 1 个 query token 去和该 seq 全部历史 cached K/V 做 attention——这正是 PagedAttention 的核心场景。
+
+> 与笔记前文（2026-04-14 那次问答）结论一致，本次从 launcher / Python 入口又补充了一层证据链。
+

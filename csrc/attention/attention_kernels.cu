@@ -90,7 +90,7 @@ __global__ void single_query_cached_kv_attention_kernel(
   assert(NUM_THREADS % QK_GROUP_SIZE == 0);
   constexpr int NUM_TOKENS_PER_QK_GROUP = (BLOCK_SIZE + WARP_SIZE - 1) / WARP_SIZE;
   constexpr int NUM_WARPS = NUM_THREADS / WARP_SIZE;
-  const int thread_idx = threadIdx.x;
+  const int thread_idx = threadIdx.x;// 处理一个seq，一个head的attention计算
   const int warp_idx = thread_idx / WARP_SIZE;
   const int lane = thread_idx % WARP_SIZE;
 
@@ -105,7 +105,7 @@ __global__ void single_query_cached_kv_attention_kernel(
   // fetch or compute 16 bytes at a time.
   // For example, if the size of a QK group is 4 and the data type is half,
   // then the vector size is 16 / (4 * sizeof(half)) == 2.
-  constexpr int VEC_SIZE = MAX(16 / (QK_GROUP_SIZE * sizeof(scalar_t)), 1);
+  constexpr int VEC_SIZE = MAX(16 / (QK_GROUP_SIZE * sizeof(scalar_t)), 1); // GPU 加载 global memory 最高效的粒度是 128-bit (16 字节) 一次性 load
   using K_vec = typename Vec<scalar_t, VEC_SIZE>::Type;
   using Q_vec = typename Vec<scalar_t, VEC_SIZE>::Type;
 
