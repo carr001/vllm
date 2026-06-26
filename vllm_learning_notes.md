@@ -3154,3 +3154,118 @@ Decode 阶段每步每 seq 只生成 1 个新 token，所以 `num_generation_tok
 
 > 与笔记前文（2026-04-14 那次问答）结论一致，本次从 launcher / Python 入口又补充了一层证据链。
 
+---
+
+### Q3. CUDA 编程时，编程者只需要关注 grid 和 block 就可以吗？是不是还需要关注 warp 的执行逻辑？
+
+**答案**：只关注 grid/block 能让代码"跑起来"，但**想让代码"跑得快"，必须同时关注 warp**。GPU 的最小调度与执行单位不是 thread，而是 **warp（32 个 thread 的 SIMT 集合）**。
+
+#### 三个抽象层级
+
+| 视角 | 单位 | 决定什么 | 谁面对 |
+|---|---|---|---|
+| 逻辑（编程模型） | grid → block → thread | 任务切分、写多少线程 | 编程者主要面对 |
+| 硬件（执行模型） | GPU → SM → **warp** → core | 怎么真正执行、性能上限 | 硬件 / 调度器 |
+
+桥梁就是 warp：调度时 1 个 256 线程 block 会被拆成 8 个 warp，在某个 SM 上以 SIMT 方式执行——一条指令发射，warp 内 32 个 lane 同时执行同一条。
+
+#### 仅看 grid/block 会踩到的性能坑（全部在 warp 级别）
+
+| 坑 | 现象 | 损失 |
+|---|---|---|
+| Warp Divergence | warp 内分支不一致被串行化 | 最坏 32× |
+| 非合并访存 | warp 内 32 线程地址不连续 | 带宽降至 1/32 |
+| Bank Conflict | shared memory 的 32 个 bank 与 32 lane 对位错乱 | 串行化 |
+| 误用 warp 原语 | `__shfl_xor_sync` 等假设 32 lane 同步执行 | 错误结果 |
+| Occupancy 低 | 寄存器/共享内存超量限制驻留 warp 数 | 无法隐藏访存延迟 |
+
+#### 在 vLLM PagedAttention 里 warp 思维处处可见
+
+`csrc/attention/attention_kernels.cu` 里这些设计**全建立在 warp 概念上**：
+
+- `NUM_THREADS=128` → 4 个 warp
+- `QK_GROUP_SIZE = WARP_SIZE / BLOCK_SIZE` —— 用 WARP_SIZE 做切分单位
+- `lane = thread_idx % WARP_SIZE`、`warp_idx = thread_idx / WARP_SIZE`
+- warp 内 reduce 用 `__shfl_xor_sync(...)`
+- 跨 warp reduce 用共享内存中转 + `__syncthreads()`
+- `if (lane == 0) ...` 写最终结果
+
+只懂 grid/block 是看不懂这份 kernel 的，更写不出来。
+
+#### 学习路径（按需介入 warp 概念）
+
+| 阶段 | 必须掌握 | 可以暂缓 |
+|---|---|---|
+| 入门 | grid/block、threadIdx、`__syncthreads()` | warp 细节 |
+| 写正确 kernel | 共享内存、内存层次 | warp shuffle |
+| 想要性能 | **warp size / divergence / coalescing / bank conflict / occupancy** | Tensor Core |
+| 高级优化 | warp shuffle、cooperative groups、async copy、ldmatrix | PTX 内联 |
+
+**结论**：grid/block 是"写代码"的层级，warp 是"调性能"的层级。一旦目标超出"能跑"，warp 就是绕不开的必修课。
+
+---
+
+### Q4. 既然 q_ptr 是连续的，加载共享内存时，为什么不直接让 NUM_THREADS 平均分工把一个 token 的数据加载到共享内存？这样可以更好利用所有线程
+
+**问题背景**：`single_query_cached_kv_attention_kernel` 里 Q 加载用的是 QK group（8 lane × 16 vec）模式，每线程加载 16 个 half。直觉上"32 线程平摊 128 元素，每人连续 4 个"似乎更优。
+
+**结论**：**Q 加载布局服务于下游 QK 点积布局，不能孤立看"哪种加载更快"**。32 线程平摊看似高效，但与下游计算布局不匹配，会引入 shuffle 重排开销，得不偿失。而且现状方案 32 线程**全部参与**加载，并没有线程闲置。
+
+#### 关键事实：Q 加载必须匹配 QK 点积的 reduce 单位
+
+QK 128 维点积由 8 个 lane 协作（QK group），每个 lane 负责 stride=8 的若干维度，最后 warp reduce 求和：
+
+```cuda
+// lane 0 算 0,8,16,...,120 维
+// lane 1 算 1,9,17,...,121 维
+// ...
+// lane 7 算 7,15,...,127 维
+qk = dot(q_vecs[group_id], k_vecs);
+qk = warp_reduce_sum_within_group(qk);  // 8 lane shfl_xor_sync reduce
+```
+
+`q_vecs` 在寄存器/共享内存里的归属，必须和点积时该 lane 负责的维度严格对齐。如果 Q 用"线程连续 4 元素平摊"加载，下游就得多一次跨 lane shuffle 重排——**省 Q 加载时间，亏 QK 点积时间**，且 QK 点积每个 K block 都要算一次，总账亏。
+
+#### 为什么 QK 点积本身是 8 lane 协作？
+
+由 `BLOCK_SIZE=4` 倒推：
+
+```
+KV cache 一个 block 仅 4 个 token
+warp 有 32 lane
+  → 若每 lane 独算 1 个 token 的 QK：只用 4/32=12.5% lane，浪费 28 个
+  → 让 32/4=8 lane 协作算 1 个 token：4 token × 8 lane = 32 lane 用满 ✅
+```
+
+这就是 `QK_GROUP_SIZE = WARP_SIZE / BLOCK_SIZE = 8`，是从"如何把 warp 32 lane 用满"反推出来的。
+
+#### 两种方案对比
+
+| 方案 | Q 加载阶段 | QK 点积阶段 | 整体 |
+|---|---|---|---|
+| 现状（QK group 8×16） | 32 线程都参与，每线程 16 个 half | ✅ 数据已对齐，直接点积 | ✅ 最优 |
+| 32 线程平摊 4 元素连续 | 每线程仅 4 个 half，加载快 | ❌ 需额外 shuffle 重排 | ❌ 局部最优 |
+
+**注意一个常见误解**：现状方案并非"只用了 8 个 lane"——32 个 lane 都在参与加载，只是每个 lane 多加载几次以换取下游零重排。Q 只加载 1 次（一次性开销），QK 点积要对每个 K block 反复做（高频开销）——孰轻孰重很清楚。
+
+#### 核心原则
+
+```
+KV cache layout
+      │
+      ▼
+K 加载布局（8 lane × stride）
+      │ 必须对齐
+      ▼
+Q 加载布局（8 lane × stride）  ← 本问题
+      │
+      ▼
+QK 点积（8 lane 协作 + warp reduce）
+      │ 由 BLOCK_SIZE=4 倒推
+      ▼
+目标：32 lane 全用满，零 shuffle 重排
+```
+
+**CUDA kernel 的数据加载布局永远服务于计算布局**——这是 GPU 编程与 CPU 编程的核心思维差别之一。
+
+
