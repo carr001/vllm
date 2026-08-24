@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>vLLM attention_kernels.cu · 自顶向下梳理</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1419; --bg-2: #1a1f2e; --bg-3: #252b3d;
+    --border: #2d3548; --text: #e6e9f0; --text-dim: #8b95a8;
+    --accent: #5b8def; --accent-2: #7ce0c2;
+    --warn: #f0b66c; --danger: #ff6b6b; --code-bg: #0a0d14;
+    --layer1: #ff6b9d; --layer2: #5b8def; --layer3: #7ce0c2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text);
+    height: 100vh; overflow: hidden;
+  }
+  .header {
+    padding: 12px 24px; background: var(--bg-2);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 14px;
+  }
+  .header h1 { font-size: 17px; font-weight: 600; }
+  .header .one-liner { color: var(--text-dim); font-size: 13px; }
+  .badges { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  .badge {
+    background: var(--bg-3); color: var(--text-dim);
+    padding: 2px 10px; border-radius: 10px; font-size: 11px;
+    border: 1px solid var(--border);
+  }
+  .layout { display: flex; height: calc(100vh - 49px); }
+  .sidebar {
+    width: 280px; background: var(--bg-2);
+    border-right: 1px solid var(--border);
+    overflow-y: auto; padding: 14px;
+  }
+  .sidebar h3 {
+    font-size: 12px; color: var(--text-dim); text-transform: uppercase;
+    letter-spacing: 1px; margin-bottom: 8px; padding-left: 6px;
+  }
+  .nav-item {
+    padding: 8px 12px; border-radius: 5px; cursor: pointer;
+    color: var(--text-dim); font-size: 13px; margin-bottom: 2px;
+    transition: all 0.15s; display: flex; align-items: center; gap: 8px;
+  }
+  .nav-item:hover { background: var(--bg-3); color: var(--text); }
+  .nav-item.active { background: var(--accent); color: #fff; }
+  .nav-item .num {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--bg-3); display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600; flex-shrink: 0;
+  }
+  .nav-item.active .num { background: rgba(255,255,255,0.25); }
+  .nav-section { margin-bottom: 18px; }
+  .main { flex: 1; overflow-y: auto; padding: 28px 36px; max-width: 1100px; }
+  h2 { font-size: 22px; color: var(--accent-2); margin-bottom: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 20px 0 10px; color: var(--text); }
+  h4 { font-size: 14px; margin: 14px 0 8px; color: var(--accent); }
+  p { line-height: 1.75; margin-bottom: 12px; color: var(--text); }
+  ul, ol { margin-left: 24px; margin-bottom: 12px; line-height: 1.8; }
+  li { margin-bottom: 4px; }
+  code {
+    background: var(--code-bg); padding: 1px 7px; border-radius: 3px;
+    font-size: 12.5px; color: var(--accent-2);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  pre {
+    background: var(--code-bg); padding: 14px 18px; border-radius: 6px;
+    overflow-x: auto; margin: 12px 0; border: 1px solid var(--border);
+    font-size: 12.5px; line-height: 1.6;
+  }
+  pre code { background: none; padding: 0; color: var(--text); }
+  .panel { display: none; }
+  .panel.active { display: block; animation: fade 0.25s; }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; } }
+  .layer-card {
+    background: var(--bg-2); border-left: 4px solid; padding: 14px 18px;
+    border-radius: 6px; margin: 12px 0;
+  }
+  .layer-card.l1 { border-color: var(--layer1); }
+  .layer-card.l2 { border-color: var(--layer2); }
+  .layer-card.l3 { border-color: var(--layer3); }
+  .layer-card .tag {
+    display: inline-block; padding: 2px 10px; border-radius: 10px;
+    font-size: 11px; font-weight: 600; margin-bottom: 8px;
+  }
+  .layer-card.l1 .tag { background: var(--layer1); color: #fff; }
+  .layer-card.l2 .tag { background: var(--layer2); color: #fff; }
+  .layer-card.l3 .tag { background: var(--layer3); color: #000; }
+  .why {
+    background: rgba(91,141,239,0.08); border-left: 3px solid var(--accent);
+    padding: 10px 14px; border-radius: 4px; margin: 10px 0; font-size: 13.5px;
+  }
+  .why strong { color: var(--accent); }
+  .warning {
+    background: rgba(240,182,108,0.08); border-left: 3px solid var(--warn);
+    padding: 10px 14px; border-radius: 4px; margin: 10px 0; font-size: 13.5px;
+  }
+  .warning strong { color: var(--warn); }
+  table {
+    width: 100%; border-collapse: collapse; margin: 12px 0;
+    font-size: 13px;
+  }
+  th, td {
+    border: 1px solid var(--border); padding: 8px 12px; text-align: left;
+  }
+  th { background: var(--bg-2); color: var(--accent-2); }
+  td code { font-size: 12px; }
+  .mermaid {
+    background: var(--code-bg); padding: 16px; border-radius: 6px;
+    margin: 12px 0; text-align: center;
+  }
+  .stage-header {
+    display: flex; align-items: center; gap: 12px; margin: 24px 0 12px;
+  }
+  .stage-num {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: var(--accent); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 16px; flex-shrink: 0;
+  }
+  .stage-header h3 { margin: 0; font-size: 18px; color: var(--accent-2); }
+  .grid-vis {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    margin: 12px 0; max-width: 600px;
+  }
+  .grid-cell {
+    background: var(--bg-3); padding: 12px 8px; text-align: center;
+    border-radius: 4px; font-size: 12px; color: var(--text-dim);
+    border: 1px solid var(--border);
+  }
+  .grid-cell.highlight { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .memory-layout {
+    display: flex; flex-direction: column; gap: 6px; margin: 12px 0;
+    font-family: ui-monospace, monospace; font-size: 12px;
+  }
+  .memory-row {
+    display: flex; align-items: center; padding: 8px 12px;
+    background: var(--bg-2); border-radius: 4px; gap: 12px;
+  }
+  .memory-row .label { width: 140px; color: var(--text-dim); flex-shrink: 0; }
+  .memory-row .bar {
+    flex: 1; height: 22px; background: var(--bg-3); border-radius: 3px;
+    display: flex; overflow: hidden;
+  }
+  .memory-row .bar-seg {
+    height: 100%; display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 10px;
+  }
+  .stage-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px; margin: 16px 0;
+  }
+  .stage-mini {
+    background: var(--bg-2); border: 1px solid var(--border);
+    padding: 12px; border-radius: 6px; cursor: pointer; transition: all 0.15s;
+  }
+  .stage-mini:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .stage-mini .n {
+    display: inline-block; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--accent); color: #fff; text-align: center; line-height: 22px;
+    font-weight: 600; margin-right: 8px; font-size: 12px;
+  }
+  .stage-mini .t { font-weight: 600; color: var(--text); margin-bottom: 4px; }
+  .stage-mini .d { color: var(--text-dim); font-size: 12px; line-height: 1.5; }
+  .toc {
+    background: var(--bg-2); padding: 14px 18px; border-radius: 6px;
+    border: 1px solid var(--border); margin-bottom: 20px;
+  }
+  .toc-title { color: var(--accent-2); font-weight: 600; margin-bottom: 8px; font-size: 13px; }
+  .toc-list { list-style: none; margin: 0; padding: 0; column-count: 2; column-gap: 20px; }
+  .toc-list li { font-size: 12.5px; color: var(--text-dim); padding: 3px 0; }
+  blockquote {
+    border-left: 3px solid var(--accent-2); padding: 10px 16px;
+    background: rgba(124,224,194,0.06); margin: 12px 0; color: var(--text);
+    border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🔍 vLLM attention_kernels.cu</h1>
+  <span class="one-liner">PagedAttention CUDA Kernel · 自顶向下梳理</span>
+  <div class="badges">
+    <span class="badge">CUDA</span>
+    <span class="badge">vLLM</span>
+    <span class="badge">~520 行</span>
+    <span class="badge">中文注解</span>
+  </div>
+</div>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="nav-section">
+      <h3>导航</h3>
+      <div class="nav-item active" data-tab="overview"><span class="num">0</span>心智模型</div>
+      <div class="nav-item" data-tab="skeleton"><span class="num">1</span>3 层文件骨架</div>
+      <div class="nav-item" data-tab="layout"><span class="num">2</span>数据布局</div>
+      <div class="nav-item" data-tab="parallel"><span class="num">3</span>并行划分</div>
+      <div class="nav-item" data-tab="qkgroup"><span class="num">4</span>QK Group 概念</div>
+    </div>
+    <div class="nav-section">
+      <h3>Kernel 8 阶段</h3>
+      <div class="nav-item" data-tab="s1"><span class="num">S1</span>定位 head/seq</div>
+      <div class="nav-item" data-tab="s2"><span class="num">S2</span>Q → SMEM</div>
+      <div class="nav-item" data-tab="s3"><span class="num">S3</span>SMEM 规划</div>
+      <div class="nav-item" data-tab="s4"><span class="num">S4</span>循环 K, 算 QK</div>
+      <div class="nav-item" data-tab="s5"><span class="num">S5</span>reduce qk_max</div>
+      <div class="nav-item" data-tab="s6"><span class="num">S6</span>在线 softmax</div>
+      <div class="nav-item" data-tab="s7"><span class="num">S7</span>循环 V, 加权累加</div>
+      <div class="nav-item" data-tab="s8"><span class="num">S8</span>跨 warp reduce + 写回</div>
+    </div>
+    <div class="nav-section">
+      <h3>结尾</h3>
+      <div class="nav-item" data-tab="utils"><span class="num">U</span>block_sum 工具</div>
+      <div class="nav-item" data-tab="launcher"><span class="num">L</span>Launcher 决策</div>
+      <div class="nav-item" data-tab="readorder"><span class="num">📖</span>读代码顺序</div>
+      <div class="nav-item" data-tab="philosophy"><span class="num">💡</span>设计哲学</div>
+      <div class="nav-item" data-tab="glossary"><span class="num">🔤</span>术语速查</div>
+    </div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ============ 0. 心智模型 ============ -->
+    <section class="panel active" id="panel-overview">
+      <h2>0 · 先建立心智模型</h2>
+      <p>LLM 推理 <strong>decoding 阶段</strong>有几个特殊性质，决定了为什么需要 PagedAttention：</p>
+      <ul>
+        <li>每一步只生成 <strong>1 个新 token</strong>，但需要把这个 token 的 Q 与<strong>过去所有 token</strong>的 K、V 做 attention。</li>
+        <li>KV 序列会越来越长（context 可能上万），且每条请求长度不一样。</li>
+        <li>显存最大瓶颈是 KV cache。如果按"最长可能长度"预分配，浪费极大（vLLM 论文测得传统方案利用率仅 20–40%）。</li>
+      </ul>
+
+      <div class="why">
+        <strong>PagedAttention 的核心想法：</strong>把 KV cache 切成<strong>固定大小的"页"（block）</strong>，像操作系统虚拟内存一样，靠一张 <code>block_table</code> 把"逻辑页号 → 物理页号"映射起来。这样不同请求可共享物理页池，碎片极小；代价是每条 sequence 的 K/V 在显存里<strong>不连续</strong>，需要 kernel 自己按 block_table 跳着取。
+      </div>
+
+      <p><code>attention_kernels.cu</code> 解决的问题就是：<strong>给定一条序列的 Q（1 个 token）和它分散在多个 block 里的 K、V，算出 attention 输出。</strong></p>
+
+      <h3>本文件做的事，浓缩成一行公式</h3>
+      <pre><code>out[seq, head] = Σ_t  softmax( Q · K_t / √d )  ·  V_t
+       其中 K_t, V_t 通过 block_table[seq][t / block_size] 找到</code></pre>
+
+      <h3>整体推荐阅读顺序</h3>
+      <div class="stage-grid">
+        <div class="stage-mini" data-go="skeleton"><span class="n">1</span><div class="t">3 层文件骨架</div><div class="d">先看入口和分层，建立全景</div></div>
+        <div class="stage-mini" data-go="layout"><span class="n">2</span><div class="t">数据布局</div><div class="d">理解 K cache 那个奇怪的 5 维形状</div></div>
+        <div class="stage-mini" data-go="parallel"><span class="n">3</span><div class="t">并行划分</div><div class="d">grid/block 怎么切</div></div>
+        <div class="stage-mini" data-go="qkgroup"><span class="n">4</span><div class="t">QK Group</div><div class="d">最难的概念，必须吃透</div></div>
+        <div class="stage-mini" data-go="s4"><span class="n">5</span><div class="t">8 阶段细节</div><div class="d">S1→S8 顺序看完</div></div>
+      </div>
+    </section>
+
+    <!-- ============ 1. 3层骨架 ============ -->
+    <section class="panel" id="panel-skeleton">
+      <h2>1 · 文件骨架（3 层结构）</h2>
+      <p>整个文件像一个"漏斗"，从 Python 调用一路收窄到 GPU kernel：</p>
+
+      <div class="layer-card l3">
+        <span class="tag">Layer 3 · ABI 入口</span>
+        <p><code>void single_query_cached_kv_attention(...)</code> — Python 直接调用这里</p>
+        <p>根据 <code>query.dtype</code>（fp32 / fp16 / bf16）→ 分发到 <code>CALL_KERNEL_LAUNCHER_BLOCK_SIZE</code></p>
+      </div>
+      <div class="layer-card l2">
+        <span class="tag">Layer 2 · Launcher</span>
+        <p><code>single_query_cached_kv_attention_launcher&lt;T, BLOCK_SIZE&gt;</code></p>
+        <p>计算 <code>grid</code>、<code>block</code>、<code>shared_mem_size</code>，按 <code>head_size</code> 分发到模板实例</p>
+      </div>
+      <div class="layer-card l1">
+        <span class="tag">Layer 1 · CUDA Kernel</span>
+        <p><code>__global__ single_query_cached_kv_attention_kernel&lt;T, HEAD_SIZE, BLOCK_SIZE, NUM_THREADS&gt;</code></p>
+        <p>真正干活，340 行，本文档主角。还有一个 <code>__device__ block_sum</code> 工具函数。</p>
+      </div>
+
+      <div class="why">
+        <strong>为什么要搞 3 层？</strong> C++ 模板需要在<strong>编译期</strong>知道 <code>HEAD_SIZE</code>、<code>BLOCK_SIZE</code>、<code>NUM_THREADS</code> 等常量，才能展开循环、分配 SMEM、最大化寄存器复用。但这些值在<strong>运行时</strong>才能从 tensor 读到。所以 Layer 3 用 <code>switch + 宏</code> 把"运行时值"翻译成"编译期模板实例"，相当于手写了一张 dispatch table。
+      </div>
+
+      <div class="warning">
+        <strong>代价：</strong>编译时间膨胀（每加一个 head_size 配置就多编译一份）。源码注释里能看到 <code>// To reduce the compilation time, we omitted ...</code>，作者主动砍掉了 32/160/192 等不常用的 head_size 和 1/2/4/64/128/256 等不常用的 block_size。
+      </div>
+
+      <h3>整张图</h3>
+      <div class="mermaid">
+flowchart TB
+  A["Python: model.forward()"] --> B
+  B["Layer 3<br/>single_query_cached_kv_attention<br/>按 dtype 分发"] --> C
+  C["Layer 2<br/>single_query_cached_kv_attention_launcher&lt;T, BLOCK_SIZE&gt;<br/>按 head_size 分发<br/>计算 grid/block/SMEM"] --> D
+  D["Layer 1<br/>__global__ kernel&lt;T, HEAD_SIZE, BLOCK_SIZE, NUM_THREADS&gt;<br/>grid=(num_heads, num_seqs)<br/>block=128 threads"]
+      </div>
+    </section>
+
+    <!-- ============ 2. 数据布局 ============ -->
+    <section class="panel" id="panel-layout">
+      <h2>2 · 关键数据布局（理解 kernel 的前提）</h2>
+
+      <h3>2.1 输入张量形状</h3>
+      <table>
+        <tr><th>张量</th><th>形状</th><th>含义</th></tr>
+        <tr><td><code>q</code></td><td><code>[num_seqs, num_heads, head_size]</code></td><td>当前 step 每条序列每个头的 Query</td></tr>
+        <tr><td><code>k_cache</code></td><td><code>[num_blocks, num_kv_heads, head_size/x, block_size, x]</code></td><td>Key 池（注意 5 维）</td></tr>
+        <tr><td><code>v_cache</code></td><td><code>[num_blocks, num_kv_heads, head_size, block_size]</code></td><td>Value 池</td></tr>
+        <tr><td><code>block_tables</code></td><td><code>[num_seqs, max_num_blocks_per_seq]</code></td><td>逻辑→物理 block 映射表</td></tr>
+        <tr><td><code>context_lens</code></td><td><code>[num_seqs]</code></td><td>每条序列实际长度</td></tr>
+        <tr><td><code>head_mapping</code></td><td><code>[num_heads]</code></td><td>Q 头号 → KV 头号（GQA/MQA）</td></tr>
+      </table>
+
+      <h3>2.2 K cache 的"奇怪"布局：<code>[..., head_size/x, block_size, x]</code></h3>
+      <p>这是全代码<strong>最 tricky 的设计</strong>。其中 <code>x = 16 / sizeof(scalar_t)</code>，对 fp16 来说 <code>x = 8</code>。</p>
+
+      <div class="why">
+        <strong>为什么不是直接 <code>[..., block_size, head_size]</code>？</strong><br>
+        GPU 加载 global memory 最高效的粒度是 <strong>128-bit (16 字节) 一次性 load</strong>（即 <code>LDG.E.128</code>）。如果用 naive 布局 <code>[block_size, head_size]</code>，一个 warp 内 32 个线程要并发取 32 个不同 token 在同一维度的 K，访问步长 = <code>head_size × sizeof(half)</code> = 256 字节，<strong>完全无法合并</strong>（uncoalesced）。
+      </div>
+
+      <p>于是作者把 <code>head_size</code> 维度切成 <code>head_size/x</code> 段，每段 <code>x=8</code> 个 fp16 = 16 字节，并把这"16 字节小段"放到最内侧。这样：</p>
+      <ul>
+        <li>同一 warp 的相邻线程取相邻 token 的同一段时，地址连续 → <strong>完美合并访问</strong>。</li>
+        <li>每次 load 正好打满 16 字节。</li>
+      </ul>
+
+      <h4>可视化（block_size=16, head_size=128, x=8）</h4>
+      <pre><code>K cache[block][kv_head]:
+
+┌── head_size/x = 16 段 ──────────────────────────────────┐
+│  ┌─────────────────┐ ┌─────────────────┐     ┌───────┐  │
+│  │ block_size = 16 │ │ block_size = 16 │ ... │  ...  │  │
+│  │  tokens         │ │  tokens         │     │       │  │
+│  │  × 每段 x=8 fp16│ │                 │     │       │  │
+│  │  = 16 字节      │ │                 │     │       │  │
+│  └─────────────────┘ └─────────────────┘     └───────┘  │
+└──────────────────────────────────────────────────────────┘
+   ↑
+   一段最内侧 = 8 fp16 = 16 字节，正好 1 次 LDG.E.128</code></pre>
+
+      <p>V cache 不需要 <code>x</code> 切分，因为后面计算 <code>accs += logits_vec · v_vec</code> 时每次取的就是"沿 block_size 方向"的连续向量，天然合并访问。</p>
+    </section>
+
+    <!-- ============ 3. 并行划分 ============ -->
+    <section class="panel" id="panel-parallel">
+      <h2>3 · Grid / Block / Thread 的并行划分</h2>
+
+      <pre><code>dim3 grid(num_heads, num_seqs);   // Layer 2 设的
+dim3 block(NUM_THREADS);          // 默认 NUM_THREADS = 128</code></pre>
+
+      <p><strong>含义：</strong>每个 CUDA block（128 线程）负责<strong>1 条序列的 1 个 attention head</strong>。</p>
+
+      <h4>grid 可视化（假设 num_heads=4, num_seqs=3）</h4>
+      <div class="grid-vis">
+        <div class="grid-cell highlight">seq0,h0</div>
+        <div class="grid-cell">seq0,h1</div>
+        <div class="grid-cell">seq0,h2</div>
+        <div class="grid-cell">seq0,h3</div>
+        <div class="grid-cell">seq1,h0</div>
+        <div class="grid-cell">seq1,h1</div>
+        <div class="grid-cell">seq1,h2</div>
+        <div class="grid-cell">seq1,h3</div>
+        <div class="grid-cell">seq2,h0</div>
+        <div class="grid-cell">seq2,h1</div>
+        <div class="grid-cell">seq2,h2</div>
+        <div class="grid-cell">seq2,h3</div>
+      </div>
+      <p style="font-size:12px;color:var(--text-dim)">每个格子 = 1 个 CUDA Block (128 线程 = 4 warp)</p>
+
+      <div class="why">
+        <strong>为什么这么切？</strong>
+        <ul style="margin-top:6px">
+          <li>不同 (seq, head) 之间完全独立，零通信，最适合并行。</li>
+          <li>一条序列内 head 数通常 16–96，乘以并发请求数（几十到几百），grid 总量很容易塞满 GPU 的几十个 SM。</li>
+          <li>block 内 128 线程是个甜点：足够多 warp 隐藏 latency，又不会用爆寄存器。</li>
+        </ul>
+      </div>
+
+      <p>128 线程 = 4 warp，记作 <code>NUM_WARPS = 4</code>。</p>
+    </section>
+
+    <!-- ============ 4. QK Group ============ -->
+    <section class="panel" id="panel-qkgroup">
+      <h2>4 · 精细分组：QK Group 概念</h2>
+      <p>这是 kernel 最难的概念之一，必须吃透。</p>
+
+      <pre><code>constexpr int QK_GROUP_SIZE       = MAX(WARP_SIZE / BLOCK_SIZE, 1);  // 例：32/16 = 2
+constexpr int NUM_QK_GROUPS       = NUM_THREADS / QK_GROUP_SIZE;     // 例：128/2 = 64
+constexpr int NUM_TOKENS_PER_QK_GROUP = (BLOCK_SIZE + WARP_SIZE - 1) / WARP_SIZE; // 通常 1</code></pre>
+
+      <h3>直观解释</h3>
+      <ul>
+        <li>一个 <strong>QK Group</strong> = 几个线程联合处理 <strong>1 个 token 的 QK 点积</strong>。</li>
+        <li><code>QK_GROUP_SIZE</code> 的设计目标：让<strong>一个 warp 的 32 个线程刚好同时处理 BLOCK_SIZE 个 token</strong>。</li>
+      </ul>
+
+      <h4>不同 BLOCK_SIZE 下的分组示例</h4>
+      <table>
+        <tr><th>BLOCK_SIZE</th><th>QK_GROUP_SIZE</th><th>含义</th></tr>
+        <tr><td>32</td><td>1</td><td>1 线程算 1 token，warp 满载</td></tr>
+        <tr><td>16</td><td>2</td><td>2 线程联合算 1 token，warp 同时算 16 个</td></tr>
+        <tr><td>8</td><td>4</td><td>4 线程联合算 1 token，warp 同时算 8 个</td></tr>
+      </table>
+
+      <div class="why">
+        <strong>为什么这样设计？</strong> 让一个 warp 一次性吃下一整个 block 的 K，避免 warp 内空转，且 <code>__shfl_xor_sync</code> 的 reduction 能在 warp 内完成（warp 同步 + 寄存器 shuffle，比 shared memory 快得多）。
+      </div>
+
+      <h3>VEC_SIZE 的来历</h3>
+      <pre><code>constexpr int VEC_SIZE = MAX(16 / (QK_GROUP_SIZE * sizeof(scalar_t)), 1);</code></pre>
+      <p>让一个 QK group 里所有线程合起来恰好读 16 字节 = 1 次 <code>LDG.E.128</code>。这是把"线程级访问"和"硬件 load 粒度"对齐。</p>
+
+      <h4>warp 内的"二维"映射</h4>
+      <div class="mermaid">
+graph LR
+  W[warp 32 lanes] --> G1["QK Group 0<br/>(2 lanes)"]
+  W --> G2["QK Group 1<br/>(2 lanes)"]
+  W --> G3["..."]
+  W --> G16["QK Group 15<br/>(2 lanes)"]
+  G1 --> T1[token 0 QK]
+  G2 --> T2[token 1 QK]
+  G16 --> T16[token 15 QK]
+      </div>
+    </section>
+
+    <!-- ============ Stage 1 ============ -->
+    <section class="panel" id="panel-s1">
+      <div class="stage-header"><div class="stage-num">1</div><h3>Stage 1 · 定位本 thread 负责的 (seq, head)</h3></div>
+
+      <pre><code>const int head_idx = blockIdx.x;
+const int seq_idx  = blockIdx.y;
+const int kv_head_idx = head_mapping[head_idx];  // GQA/MQA：多个 Q 头共享 1 个 KV 头
+const float alibi_slope = alibi_slopes == nullptr ? 0.f : alibi_slopes[head_idx];</code></pre>
+
+      <div class="why">
+        <strong>为什么有 head_mapping？</strong> 让 GQA/MQA 完全免改 kernel——只是在取 KV 时把 Q 头号映射成 KV 头号。MHA 时 mapping 是恒等的。
+      </div>
+
+      <p><strong>ALiBi slope</strong>：可选位置编码。如果传了 <code>alibi_slopes</code>，每个 head 有一个斜率，后面 QK 上要加 bias。</p>
+    </section>
+
+    <!-- ============ Stage 2 ============ -->
+    <section class="panel" id="panel-s2">
+      <div class="stage-header"><div class="stage-num">2</div><h3>Stage 2 · 把 Query 加载到 shared memory</h3></div>
+
+      <pre><code>__shared__ Q_vec q_vecs[QK_GROUP_SIZE][NUM_HEAD_VECS_PER_THREAD];
+for (int i = qk_group_idx; i &lt; NUM_HEAD_VECS_PER_THREAD; i += NUM_QK_GROUPS) {
+  const int vec_idx = qk_group_offset + i * QK_GROUP_SIZE;
+  q_vecs[qk_group_offset][i] = *reinterpret_cast&lt;const Q_vec*&gt;(q_ptr + vec_idx * VEC_SIZE);
+}
+__syncthreads();</code></pre>
+
+      <div class="why">
+        <strong>为什么放 SMEM 而不是寄存器？</strong>
+        <ul style="margin-top:6px">
+          <li>Q 在后面会被<strong>反复</strong>用（对每个 K block 都要 dot 一次）。</li>
+          <li>若放寄存器，每个线程要保存整个 Q 的 1/QK_GROUP_SIZE，且需在 group 内传播；放 SMEM 后，整个 block 共享一份，省寄存器、避免重复加载。</li>
+        </ul>
+      </div>
+
+      <div class="warning">
+        <strong>索引技巧：</strong>第二维用 <code>[qk_group_offset]</code> 而不是 <code>[qk_group_idx]</code>——因为后续算 dot 时，<strong>同一 group 内</strong> offset 不同的线程需要读 Q 的不同部分；放在第二维可避免 bank conflict。
+      </div>
+    </section>
+
+    <!-- ============ Stage 3 ============ -->
+    <section class="panel" id="panel-s3">
+      <div class="stage-header"><div class="stage-num">3</div><h3>Stage 3 · 规划 shared memory 布局</h3></div>
+
+      <pre><code>extern __shared__ char shared_mem[];
+float* logits = reinterpret_cast&lt;float*&gt;(shared_mem);  // softmax logits
+__shared__ float red_smem[2 * NUM_WARPS];              // warp-level reduction 暂存</code></pre>
+
+      <h4>SMEM 内存规划图</h4>
+      <div class="memory-layout">
+        <div class="memory-row">
+          <span class="label">extern smem (动态)</span>
+          <div class="bar">
+            <div class="bar-seg" style="width:75%; background:var(--accent)">logits[max_context_len] (FP32)</div>
+            <div class="bar-seg" style="width:25%; background:var(--text-dim)">复用为 out_smem (Stage 8)</div>
+          </div>
+        </div>
+        <div class="memory-row">
+          <span class="label">__shared__ 静态</span>
+          <div class="bar">
+            <div class="bar-seg" style="width:50%; background:var(--accent-2);color:#000">q_vecs (Q 缓存)</div>
+            <div class="bar-seg" style="width:50%; background:var(--warn);color:#000">red_smem[2 × NUM_WARPS]</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="why">
+        <strong>为什么 <code>extern __shared__</code>？</strong> logits 大小依赖运行时 <code>max_context_len</code>，不能编译期确定。Layer 2 launcher 算好后通过 <code>&lt;&lt;&lt;grid, block, shared_mem_size&gt;&gt;&gt;</code> 第三参数动态传入。
+      </div>
+
+      <div class="why">
+        <strong>为什么 logits 用 fp32？</strong> softmax 数值稳定性。最后输出再转回原 dtype（fp16/bf16）。
+      </div>
+
+      <div class="warning">
+        <strong>SMEM 复用：</strong>logits 内存还会在 Stage 8 被复用为 <code>out_smem</code>（line 298），节省一半 SMEM。注释里的 <code>__syncthreads()</code>（line 295）就是为了保证旧用途结束后才能改用途。
+      </div>
+    </section>
+
+    <!-- ============ Stage 4 ============ -->
+    <section class="panel" id="panel-s4">
+      <div class="stage-header"><div class="stage-num">4</div><h3>Stage 4 · 循环 K blocks，算 QK 点积</h3></div>
+
+      <pre><code>for (int block_idx = warp_idx; block_idx &lt; num_blocks; block_idx += NUM_WARPS) {
+  const int physical_block_number = block_table[block_idx];   // 关键：逻辑→物理映射
+  ...
+  for (int i = 0; i &lt; NUM_TOKENS_PER_QK_GROUP; i++) {
+    K_vec k_vecs[NUM_HEAD_VECS_PER_THREAD];
+    for (int j = 0; j &lt; NUM_HEAD_VECS_PER_THREAD; j++) {
+      // 复杂的偏移：对应 K cache 的 5 维布局
+      k_vecs[j] = *reinterpret_cast&lt;const K_vec*&gt;(
+                     k_ptr + offset1 * BLOCK_SIZE * x + offset2);
+    }
+    float qk = scale * Qk_dot&lt;scalar_t, QK_GROUP_SIZE&gt;::dot(
+                          q_vecs[qk_group_offset], k_vecs);
+    qk += (alibi_slope != 0) ? alibi_slope * (token_idx - context_len + 1) : 0;
+
+    if (qk_group_offset == 0) {
+      const bool mask = token_idx &gt;= context_len;   // 越界屏蔽
+      logits[token_idx] = mask ? 0.f : qk;
+      qk_max = mask ? qk_max : fmaxf(qk_max, qk);
+    }
+  }
+}</code></pre>
+
+      <div class="why">
+        <strong>为什么 <code>block_idx += NUM_WARPS</code>？</strong> 这是经典的"<strong>每 warp 抢一块</strong>"工作分配。4 个 warp 轮流处理 num_blocks，自动负载均衡，无需 atomic。
+      </div>
+
+      <div class="why">
+        <strong>为什么 K 的偏移这么复杂？</strong> 对应 K cache 的 5 维布局 <code>[block, kv_head, head_size/x, block_size, x]</code>：
+        <ul style="margin-top:6px">
+          <li><code>offset1 = (vec_idx * VEC_SIZE) / x</code>：当前向量在 head_size 方向第几"段"</li>
+          <li><code>offset2 = (vec_idx * VEC_SIZE) % x</code>：段内偏移</li>
+          <li><code>* BLOCK_SIZE * x</code>：每段在内存里跨越 <code>block_size × x</code> 字节</li>
+        </ul>
+      </div>
+
+      <p><code>Qk_dot::dot</code> 内部用 <code>__shfl_xor_sync</code> 做 group 内 reduction，把 group 内多线程的部分点积合成一个完整的 qk。</p>
+
+      <div class="warning">
+        <strong>掩码处理：</strong>越界 token 的 logit 设为 0（注释强调了这点），qk_max 不计入它们。这是因为 padded_max_context_len 可能 > context_len。
+      </div>
+
+      <h4>Stage 4 的"4 warp 抢 block"动画示意</h4>
+      <div class="mermaid">
+sequenceDiagram
+  participant W0 as Warp 0
+  participant W1 as Warp 1
+  participant W2 as Warp 2
+  participant W3 as Warp 3
+  participant BT as block_table
+  W0->>BT: get block 0
+  W1->>BT: get block 1
+  W2->>BT: get block 2
+  W3->>BT: get block 3
+  W0->>BT: get block 4
+  W1->>BT: get block 5
+  Note over W0,W3: 自动负载均衡，每 warp 处理 ⌈num_blocks/4⌉ 个
+      </div>
+    </section>
+
+    <!-- ============ Stage 5 ============ -->
+    <section class="panel" id="panel-s5">
+      <div class="stage-header"><div class="stage-num">5</div><h3>Stage 5 · 跨 warp 求 qk_max</h3></div>
+
+      <pre><code>// (1) warp 内 reduction：用 shuffle，一行循环搞定
+for (int mask = WARP_SIZE / 2; mask &gt;= QK_GROUP_SIZE; mask /= 2)
+  qk_max = fmaxf(qk_max, __shfl_xor_sync(uint32_t(-1), qk_max, mask));
+
+// (2) 每 warp 的 lane 0 写 SMEM
+if (lane == 0) red_smem[warp_idx] = qk_max;
+__syncthreads();
+
+// (3) warp 间 reduction：仍用 shuffle
+qk_max = lane &lt; NUM_WARPS ? red_smem[lane] : -FLT_MAX;
+for (int mask = NUM_WARPS / 2; mask &gt;= 1; mask /= 2)
+  qk_max = fmaxf(qk_max, __shfl_xor_sync(uint32_t(-1), qk_max, mask));
+
+// (4) 广播给整个 warp
+qk_max = __shfl_sync(uint32_t(-1), qk_max, 0);</code></pre>
+
+      <div class="why">
+        <strong>典型的两级 reduction 模板：</strong>
+        <ol style="margin-top:6px">
+          <li><strong>warp 内</strong>：<code>__shfl_xor_sync</code> 做"蝶形" reduction，比 SMEM 快几倍（不需 sync、不走 L1/SMEM）。</li>
+          <li><strong>warp 间</strong>：靠 SMEM 中转，再来一轮 shuffle 完成。</li>
+        </ol>
+      </div>
+
+      <div class="warning">
+        <strong>细节：</strong> <code>mask &gt;= QK_GROUP_SIZE</code> 而非 <code>&gt;= 1</code>——因为 group 内 0 号线程才写 logits 和维护 qk_max，再往下 reduce 没意义。
+      </div>
+
+      <h4>蝶形 reduction 可视化（4 warp）</h4>
+      <pre><code>初始：  [w0=5, w1=3, w2=8, w3=2]
+mask=2: w0↔w2: max(5,8)=8 ; w1↔w3: max(3,2)=3
+        [8, 3, 8, 3]
+mask=1: w0↔w1: max(8,3)=8 ; w2↔w3: max(8,3)=8
+        [8, 8, 8, 8]
+shuffle 0: 广播给所有 lane → 全部 = 8</code></pre>
+    </section>
+
+    <!-- ============ Stage 6 ============ -->
+    <section class="panel" id="panel-s6">
+      <div class="stage-header"><div class="stage-num">6</div><h3>Stage 6 · 在线 softmax</h3></div>
+
+      <pre><code>float exp_sum = 0.f;
+for (int i = thread_idx; i &lt; context_len; i += NUM_THREADS) {
+  float val = __expf(logits[i] - qk_max);    // 减最大值防 overflow
+  logits[i] = val;
+  exp_sum += val;
+}
+exp_sum = block_sum&lt;NUM_WARPS&gt;(&red_smem[NUM_WARPS], exp_sum);
+
+const float inv_sum = __fdividef(1.f, exp_sum + 1e-6f);
+for (int i = thread_idx; i &lt; context_len; i += NUM_THREADS)
+  logits[i] *= inv_sum;
+__syncthreads();</code></pre>
+
+      <div class="why">
+        <strong>经典 safe softmax 套路：</strong>减最大值 → exp → 求和 → 除归一化。
+        <ul style="margin-top:6px">
+          <li><code>__expf</code> / <code>__fdividef</code> 是 fast intrinsic，精度略低但快得多，对 attention 影响微乎其微。</li>
+          <li><code>i += NUM_THREADS</code> 是经典的 grid-stride loop，处理 context_len 不固定的情况。</li>
+          <li><code>block_sum</code> 是文件最上方那个工具函数，做 block 级 reduction。</li>
+          <li><code>+ 1e-6f</code> 防除零。</li>
+        </ul>
+      </div>
+
+      <h4>safe softmax 流程</h4>
+      <div class="mermaid">
+flowchart LR
+  A[logits in SMEM] --> B[每个线程取一段<br/>exp(logit - qk_max)]
+  B --> C[累加局部 exp_sum]
+  C --> D[block_sum<br/>跨 thread 求总和]
+  D --> E[1/total<br/>__fdividef]
+  E --> F[每个线程更新 logits *= inv_sum]
+  F --> G[__syncthreads]
+      </div>
+    </section>
+
+    <!-- ============ Stage 7 ============ -->
+    <section class="panel" id="panel-s7">
+      <div class="stage-header"><div class="stage-num">7</div><h3>Stage 7 · 循环 V blocks，加权累加</h3></div>
+
+      <p>这一段计算 <code>out = Σ softmax_i × V_i</code>，是计算量最大的部分。</p>
+
+      <pre><code>constexpr int V_VEC_SIZE         = MIN(16 / sizeof(scalar_t), BLOCK_SIZE);
+constexpr int NUM_V_VECS_PER_ROW = BLOCK_SIZE / V_VEC_SIZE;
+constexpr int NUM_ROWS_PER_ITER  = WARP_SIZE / NUM_V_VECS_PER_ROW;
+constexpr int NUM_ROWS_PER_THREAD = (HEAD_SIZE + NUM_ROWS_PER_ITER - 1) / NUM_ROWS_PER_ITER;
+
+float accs[NUM_ROWS_PER_THREAD];   // 寄存器累加器（fp32 提升精度）
+for (...) accs[i] = 0.f;
+
+for (int block_idx = warp_idx; block_idx &lt; num_blocks; block_idx += NUM_WARPS) {
+  ...
+  L_vec logits_vec;
+  from_float(logits_vec, *reinterpret_cast&lt;Float_L_vec*&gt;(logits + token_idx));
+
+  for (int i = 0; i &lt; NUM_ROWS_PER_THREAD; i++) {
+    const int row_idx = lane / NUM_V_VECS_PER_ROW + i * NUM_ROWS_PER_ITER;
+    if (row_idx &lt; HEAD_SIZE) {
+      V_vec v_vec = *reinterpret_cast&lt;const V_vec*&gt;(v_ptr + offset);
+      if (block_idx == num_blocks - 1) {
+        // 越界位置塞 0，否则可能传播 NaN（issue #641）
+        for (int j = 0; j &lt;= V_VEC_SIZE; j++)
+          v_vec_ptr[j] = token_idx + j &lt; context_len ? v_vec_ptr[j] : zero_value;
+      }
+      accs[i] += dot(logits_vec, v_vec);
+    }
+  }
+}</code></pre>
+
+      <div class="why">
+        <strong>线程到 (row, col) 的映射：</strong>把 32 线程的 warp 排成一个 <code>(NUM_ROWS_PER_ITER × NUM_V_VECS_PER_ROW)</code> 的二维网格：
+        <ul style="margin-top:6px">
+          <li><code>lane / NUM_V_VECS_PER_ROW</code> → 行索引（在 head_size 方向）</li>
+          <li><code>lane % NUM_V_VECS_PER_ROW</code> → 列索引（在 block_size 方向）</li>
+          <li>每线程负责 <code>NUM_ROWS_PER_THREAD</code> 行 × 1 列的累加</li>
+        </ul>
+      </div>
+
+      <div class="why">
+        <strong>为什么 acc 用 fp32 + 寄存器？</strong>
+        <ul style="margin-top:6px">
+          <li>fp16 累加几千项必然溢出/精度爆炸。</li>
+          <li>寄存器最快，且每线程只需 <code>NUM_ROWS_PER_THREAD</code> 个 float（通常 1–4 个），代价很低。</li>
+        </ul>
+      </div>
+
+      <div class="warning">
+        <strong>关键修复（issue #641）：</strong>最后一个 block 可能含越界 token，它们的 V 是垃圾值（甚至 NaN）。乘以 logits（理论上应为 0）后<strong>仍可能产生 NaN</strong>（因为 0 × NaN = NaN）。所以要<strong>显式归零</strong>，不能依赖 logits 的 0。
+      </div>
+    </section>
+
+    <!-- ============ Stage 8 ============ -->
+    <section class="panel" id="panel-s8">
+      <div class="stage-header"><div class="stage-num">8</div><h3>Stage 8 · 跨 warp reduction & 写回</h3></div>
+
+      <pre><code>// 8a. warp 内 reduction（沿 col 方向）
+for (int i = 0; i &lt; NUM_ROWS_PER_THREAD; i++) {
+  float acc = accs[i];
+  for (int mask = NUM_V_VECS_PER_ROW / 2; mask &gt;= 1; mask /= 2)
+    acc += __shfl_xor_sync(uint32_t(-1), acc, mask);
+  accs[i] = acc;
+}
+
+__syncthreads();  // 让 logits 的 SMEM 可以被复用为 out_smem
+
+// 8b. 跨 warp 蝶形 reduction（树形归并）
+float* out_smem = reinterpret_cast&lt;float*&gt;(shared_mem);
+for (int i = NUM_WARPS; i &gt; 1; i /= 2) {
+  int mid = i / 2;
+  if (warp_idx &gt;= mid && warp_idx &lt; i) {
+    // 上半 warp 写 SMEM
+    float* dst = &out_smem[(warp_idx - mid) * HEAD_SIZE];
+    ... dst[row_idx] = accs[i];
+  }
+  __syncthreads();
+  if (warp_idx &lt; mid) {
+    // 下半 warp 读 SMEM 累加
+    const float* src = &out_smem[warp_idx * HEAD_SIZE];
+    ... accs[i] += src[row_idx];
+  }
+  __syncthreads();
+}
+
+// 8c. 0 号 warp 把最终结果写回 global
+if (warp_idx == 0) {
+  scalar_t* out_ptr = out + seq_idx * num_heads * HEAD_SIZE + head_idx * HEAD_SIZE;
+  for (int i = 0; i &lt; NUM_ROWS_PER_THREAD; i++) {
+    if (row_idx &lt; HEAD_SIZE && lane % NUM_V_VECS_PER_ROW == 0)
+      from_float(*(out_ptr + row_idx), accs[i]);
+  }
+}</code></pre>
+
+      <div class="why">
+        <strong>为什么用蝶形 reduction 而不是"warp0 一次性收"？</strong>
+        <ul style="margin-top:6px">
+          <li>蝶形每轮通信量减半，<strong>带宽利用更均匀</strong>，避免单 warp 成为瓶颈。</li>
+          <li>4 warp 时 <code>i: 4 → 2 → 1</code> 仅 2 轮，开销极小。</li>
+        </ul>
+      </div>
+
+      <h4>蝶形归并示意（4 warp）</h4>
+      <div class="mermaid">
+flowchart TB
+  W0[warp 0: accs] --> M1
+  W1[warp 1: accs] --> M1
+  W2[warp 2: accs] --> M1
+  W3[warp 3: accs] --> M1
+  M1["第 1 轮: w2,w3 写 SMEM<br/>w0,w1 读累加"] --> M2
+  M2["第 2 轮: w1 写 SMEM<br/>w0 读累加"] --> M3
+  M3["最终结果都在 warp 0"]
+  M3 --> OUT[warp 0 写回 global out]
+      </div>
+
+      <div class="why">
+        <strong>最终为什么 <code>warp_idx == 0</code> 才写回？</strong>
+        <ul style="margin-top:6px">
+          <li>经过蝶形归并后，所有累加结果都汇聚在 warp 0 的 <code>accs[]</code> 寄存器里。</li>
+          <li>只让 warp 0 写，避免重复写 + 简化代码。</li>
+          <li><code>lane % NUM_V_VECS_PER_ROW == 0</code> 进一步确保每行只有 1 个线程负责写。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============ Utils ============ -->
+    <section class="panel" id="panel-utils">
+      <h2>U · 工具函数 block_sum</h2>
+
+      <pre><code>template&lt;int NUM_WARPS&gt;
+inline __device__ float block_sum(float* red_smem, float sum) {
+  // 1) warp 内 reduction
+  for (int mask = WARP_SIZE / 2; mask &gt;= 1; mask /= 2)
+    sum += __shfl_xor_sync(uint32_t(-1), sum, mask);
+  // 2) lane 0 写 SMEM
+  if (lane == 0) red_smem[warp] = sum;
+  __syncthreads();
+  // 3) 0 号 warp 读回，再做一次 warp 内 reduction
+  if (lane &lt; NUM_WARPS) sum = red_smem[lane];
+  for (int mask = NUM_WARPS / 2; mask &gt;= 1; mask /= 2)
+    sum += __shfl_xor_sync(uint32_t(-1), sum, mask);
+  // 4) 广播给所有线程
+  return __shfl_sync(uint32_t(-1), sum, 0);
+}</code></pre>
+
+      <div class="why">
+        <strong>通用的 block-level reduction 模板，</strong>softmax 的求和、qk_max 求最大、acc 跨 warp 都是同一套思路。理解了它，整个 kernel 的 reduction 就都通了。
+      </div>
+
+      <h3>4 步骤拆解</h3>
+      <ol>
+        <li><strong>warp 内蝶形求和</strong>（5 次 shuffle，从 mask=16 到 mask=1）</li>
+        <li><strong>每个 warp 的 lane 0 把结果写 SMEM</strong></li>
+        <li><strong>__syncthreads 后，0 号 warp 把 NUM_WARPS 个值读回，再 reduce 一次</strong></li>
+        <li><strong>__shfl_sync 把最终结果广播给所有线程</strong></li>
+      </ol>
+    </section>
+
+    <!-- ============ Launcher ============ -->
+    <section class="panel" id="panel-launcher">
+      <h2>L · Layer 2 Launcher 关键决策</h2>
+
+      <pre><code>constexpr int NUM_WARPS = NUM_THREADS / WARP_SIZE;                    // 4
+int padded_max_context_len = ((max_context_len + BLOCK_SIZE - 1) / BLOCK_SIZE) * BLOCK_SIZE;
+int logits_size  = padded_max_context_len * sizeof(float);
+int outputs_size = (NUM_WARPS / 2) * head_size * sizeof(float);
+int shared_mem_size = std::max(logits_size, outputs_size);            // 复用 SMEM
+
+dim3 grid(num_heads, num_seqs);
+dim3 block(NUM_THREADS);</code></pre>
+
+      <h3>作者的 3 个权衡</h3>
+
+      <div class="why">
+        <strong>1. logits 与 out_smem 取 max 而非 sum</strong><br>
+        复用同一段 SMEM，砍掉一半占用 → 减少 SM 上 SMEM 压力 → 提高 occupancy（一个 SM 能并发跑多少 block）。
+      </div>
+
+      <div class="warning">
+        <strong>2. NUM_THREADS 默认 128</strong><br>
+        源码注释 <code>// TODO(woosuk): Tune NUM_THREADS.</code> 作者也没充分调优。这是经验值，128 线程 = 4 warp 是 occupancy 和 register 压力的甜点。
+      </div>
+
+      <div class="why">
+        <strong>3. head_size / block_size 用 switch 分发</strong><br>
+        编译期常量解锁循环展开 + 寄存器分配，但牺牲了灵活性 → 注释里把 32/160/192/64/128/256 等不常用的砍掉了，控制编译时间。这是<strong>"代码生成密度 vs 编译时间"</strong>的典型权衡。
+      </div>
+    </section>
+
+    <!-- ============ 读代码顺序 ============ -->
+    <section class="panel" id="panel-readorder">
+      <h2>📖 给你的"读代码顺序"建议</h2>
+
+      <ol>
+        <li><strong>先看 Stage 1 + Stage 8</strong>：明白入口和出口（一条 seq 的一个 head 的输出）。</li>
+        <li><strong>再看 Layer 3 → Layer 2</strong>：理解外部怎么调进来、grid/block 怎么算。</li>
+        <li><strong>回头啃 Stage 4 / Stage 7</strong>：两个核心循环，搞懂 block_table 跳转、K/V 内存布局。</li>
+        <li><strong>最后看 Stage 5 / Stage 6 + block_sum</strong>：reduction 模板可以独立学。</li>
+        <li><strong>对照实现</strong>：<code>attention_kernels_simplified.cu</code>（同目录）是简化版，没有 <code>x</code> 维度切分、没有 GQA，适合先建立直觉。</li>
+      </ol>
+
+      <h3>边读代码边做 3 件事</h3>
+      <ul>
+        <li>📐 <strong>把维度算清楚</strong>。每次看到 <code>offset = ...</code> 都用具体数字（如 <code>BLOCK_SIZE=16, HEAD_SIZE=128, x=8</code>）代入算一遍。</li>
+        <li>🎯 <strong>追一个具体 thread 走一遍</strong>。比如 <code>thread_idx=33</code>（warp 1 的 lane 1）从头到尾干了什么。</li>
+        <li>🧠 <strong>对比 naive 实现</strong>。每个优化都问"如果不这么写会怎样？"——答案就是性能下降的原因。</li>
+      </ul>
+    </section>
+
+    <!-- ============ 设计哲学 ============ -->
+    <section class="panel" id="panel-philosophy">
+      <h2>💡 4 个最值得吸收的设计哲学</h2>
+
+      <table>
+        <tr>
+          <th>#</th><th>设计</th><th>为什么这么做</th><th>可迁移到哪</th>
+        </tr>
+        <tr>
+          <td>1</td>
+          <td>KV cache 5 维布局 (<code>x</code> 维)</td>
+          <td>把 16 字节对齐压到最内侧，让 warp 内访问完全合并</td>
+          <td>任何要按 token 维度遍历 fp16/bf16 张量的 kernel</td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td>QK Group + Warp 1 block 对齐</td>
+          <td>让 warp 内 shuffle 完成 group reduction，避开 SMEM</td>
+          <td>flash-attention、custom GEMM</td>
+        </tr>
+        <tr>
+          <td>3</td>
+          <td>logits/out_smem SMEM 复用 + extern smem</td>
+          <td>减小 SMEM 占用，提升 occupancy</td>
+          <td>任何 SMEM 紧张的 kernel</td>
+        </tr>
+        <tr>
+          <td>4</td>
+          <td>fp32 累加 + fp16 存储</td>
+          <td>数值稳定 vs 显存带宽的折中</td>
+          <td>所有混合精度推理 kernel</td>
+        </tr>
+      </table>
+
+      <blockquote>
+        🎓 <strong>把这 4 条吃透，能让你看任何 attention/GEMM 类 CUDA kernel 都不费劲。</strong>它们是 vLLM、FlashAttention、CUTLASS 等高性能库共用的核心思想。
+      </blockquote>
+    </section>
+
+    <!-- ============ 术语表 ============ -->
+    <section class="panel" id="panel-glossary">
+      <h2>🔤 术语速查表</h2>
+      <table>
+        <tr><th>术语</th><th>含义</th></tr>
+        <tr><td><strong>Warp</strong></td><td>32 个线程的 SIMT 执行单元，硬件最小调度单位</td></tr>
+        <tr><td><strong>CUDA Block</strong></td><td>一组协作线程（这里 128 个 = 4 warp），共享 SMEM、可同步</td></tr>
+        <tr><td><strong>Grid</strong></td><td>所有 block 的集合，对应一次 kernel launch</td></tr>
+        <tr><td><strong>SMEM</strong></td><td>shared memory，每 SM 100KB 量级，~30× 快于 global</td></tr>
+        <tr><td><code>__shfl_xor_sync</code></td><td>warp 内寄存器 shuffle，0 延迟、不走 SMEM</td></tr>
+        <tr><td><code>LDG.E.128</code></td><td>global memory 一次加载 128 bit (16B)，最快粒度</td></tr>
+        <tr><td><strong>Coalesced access</strong></td><td>同一 warp 内 32 线程地址连续，被合并成 1 次内存事务</td></tr>
+        <tr><td><strong>Bank conflict</strong></td><td>同一 warp 内多线程访问同一 SMEM bank，串行化</td></tr>
+        <tr><td><strong>PagedAttention</strong></td><td>vLLM 的 KV cache 分页管理方案</td></tr>
+        <tr><td><strong>GQA / MQA</strong></td><td>Grouped/Multi-Query Attention，多个 Q 头共享 KV 头</td></tr>
+        <tr><td><strong>ALiBi</strong></td><td>一种位置编码，给 qk 加上基于距离的线性 bias</td></tr>
+        <tr><td><strong>Occupancy</strong></td><td>一个 SM 上同时活跃的 warp 数 / 上限，越高越能隐藏 latency</td></tr>
+        <tr><td><strong>Vec / VEC_SIZE</strong></td><td>向量化访问的粒度，让一次 load/store 打满 16 字节</td></tr>
+      </table>
+    </section>
+
+  </main>
+</div>
+
+<script>
+  document.querySelectorAll('.nav-item').forEach(item => {
+    item.addEventListener('click', () => {
+      document.querySelectorAll('.nav-item').forEach(x => x.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(x => x.classList.remove('active'));
+      item.classList.add('active');
+      const id = 'panel-' + item.dataset.tab;
+      document.getElementById(id).classList.add('active');
+      document.querySelector('.main').scrollTop = 0;
+    });
+  });
+
+  // mini stage cards 跳转
+  document.querySelectorAll('.stage-mini').forEach(card => {
+    card.addEventListener('click', () => {
+      const tab = card.dataset.go;
+      document.querySelector(`.nav-item[data-tab="${tab}"]`).click();
+    });
+  });
+
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'dark',
+    themeVariables: {
+      background: '#0a0d14',
+      primaryColor: '#5b8def',
+      primaryBorderColor: '#5b8def',
+      primaryTextColor: '#e6e9f0',
+      lineColor: '#7ce0c2',
+      secondaryColor: '#252b3d'
+    }
+  });
+</script>
+
+</body>
+</html>

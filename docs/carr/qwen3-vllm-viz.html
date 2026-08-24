@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Qwen3 三模型在 vLLM 中的实现差异</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0b1020;
+    --bg-2: #131a2e;
+    --bg-3: #1c2541;
+    --border: #2a3556;
+    --text: #e6e9f5;
+    --text-dim: #98a3c8;
+    --accent: #60a5fa;
+    --llm: #ef4444;
+    --llm-bg: rgba(239,68,68,0.12);
+    --emb: #06b6d4;
+    --emb-bg: rgba(6,182,212,0.12);
+    --rer: #22c55e;
+    --rer-bg: rgba(34,197,94,0.12);
+    --shared: #a78bfa;
+    --shared-bg: rgba(167,139,250,0.12);
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    min-height: 100vh;
+  }
+  header {
+    padding: 28px 40px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(135deg, #131a2e 0%, #1c2541 100%);
+  }
+  header h1 { font-size: 26px; margin-bottom: 6px; }
+  header .sub { color: var(--text-dim); font-size: 14px; }
+  .badges { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge {
+    padding: 4px 10px; border-radius: 12px; font-size: 12px;
+    background: var(--bg-3); border: 1px solid var(--border); color: var(--text-dim);
+  }
+
+  .tabs {
+    display: flex; gap: 4px; padding: 0 40px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-2);
+  }
+  .tab {
+    padding: 14px 20px; cursor: pointer; color: var(--text-dim);
+    border-bottom: 2px solid transparent; font-size: 14px;
+    transition: all 0.2s;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+  main { padding: 32px 40px; max-width: 1400px; margin: 0 auto; }
+  .panel { display: none; }
+  .panel.active { display: block; animation: fade .25s ease; }
+  @keyframes fade { from{opacity:0;transform:translateY(4px)} to{opacity:1;transform:none} }
+
+  h2 { font-size: 20px; margin: 0 0 16px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 18px 0 10px; color: var(--accent); }
+  p { color: var(--text-dim); margin-bottom: 12px; font-size: 14px; }
+
+  /* Cards */
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin: 16px 0; }
+  .card {
+    background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 18px; transition: transform .2s, border-color .2s;
+  }
+  .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .card.llm { border-left: 4px solid var(--llm); }
+  .card.emb { border-left: 4px solid var(--emb); }
+  .card.rer { border-left: 4px solid var(--rer); }
+  .card.shared { border-left: 4px solid var(--shared); }
+  .card h4 { margin-bottom: 10px; display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .dot.llm { background: var(--llm); } .dot.emb { background: var(--emb); }
+  .dot.rer { background: var(--rer); } .dot.shared { background: var(--shared); }
+  .card ul { list-style: none; padding-left: 0; margin: 8px 0; }
+  .card li { font-size: 13px; color: var(--text-dim); padding: 4px 0; }
+  .card code, code.path {
+    background: var(--bg-3); color: #fcd34d;
+    padding: 1px 6px; border-radius: 4px; font-family: "JetBrains Mono", Menlo, monospace; font-size: 12px;
+  }
+
+  /* Three-column compare */
+  .compare {
+    display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin: 14px 0 24px;
+  }
+  .col {
+    background: var(--bg-2); border-radius: 10px; padding: 18px; border: 1px solid var(--border);
+  }
+  .col.llm { background: var(--llm-bg); border-color: rgba(239,68,68,0.4); }
+  .col.emb { background: var(--emb-bg); border-color: rgba(6,182,212,0.4); }
+  .col.rer { background: var(--rer-bg); border-color: rgba(34,197,94,0.4); }
+  .col h3 { color: var(--text); margin-top: 0; font-size: 15px; }
+  .col p { color: var(--text); font-size: 13px; }
+  .pipeline { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  .step {
+    background: rgba(0,0,0,0.25); padding: 8px 12px; border-radius: 6px;
+    font-size: 12px; font-family: monospace; color: var(--text);
+    border-left: 2px solid rgba(255,255,255,0.3);
+  }
+  .step.muted { opacity: 0.55; }
+  .arrow { text-align: center; color: var(--text-dim); font-size: 12px; }
+
+  /* Table */
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--bg-3); color: var(--accent); font-weight: 600; }
+  tr:hover td { background: rgba(96,165,250,0.05); }
+  td .pill { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; }
+  .pill.yes { background: rgba(34,197,94,0.2); color: #86efac; }
+  .pill.no { background: rgba(239,68,68,0.2); color: #fca5a5; }
+
+  /* Mermaid */
+  .mermaid {
+    background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 22px; margin: 16px 0; text-align: center; overflow-x: auto;
+  }
+
+  /* CLI */
+  .cli {
+    background: #050816; border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px 16px; font-family: "JetBrains Mono", Menlo, monospace;
+    font-size: 12px; color: #a7f3d0; overflow-x: auto; margin: 8px 0;
+    white-space: pre;
+  }
+
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin: 12px 0 18px; font-size: 13px; color: var(--text-dim); }
+  .legend span { display: flex; align-items: center; gap: 6px; }
+
+  .callout {
+    background: linear-gradient(135deg, rgba(96,165,250,0.08), rgba(167,139,250,0.08));
+    border: 1px solid rgba(96,165,250,0.3); border-radius: 8px;
+    padding: 14px 16px; margin: 14px 0; font-size: 13px; color: var(--text);
+  }
+  .callout strong { color: var(--accent); }
+
+  footer { padding: 20px 40px; text-align: center; color: var(--text-dim); font-size: 12px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🔍 Qwen3 三模型在 vLLM 中的实现差异</h1>
+  <div class="sub">LLM · Embedding · Reranker —— 共享主干，差异仅在输出头</div>
+  <div class="badges">
+    <span class="badge">vLLM v1</span>
+    <span class="badge">PyTorch</span>
+    <span class="badge">Qwen3 / Qwen3-MoE</span>
+    <span class="badge">Pooling Models</span>
+    <span class="badge">DispatchPooler</span>
+  </div>
+</header>
+
+<div class="tabs">
+  <div class="tab active" data-tab="overview">总览</div>
+  <div class="tab" data-tab="compare">三模型并排对比</div>
+  <div class="tab" data-tab="emb">Embedding 部署</div>
+  <div class="tab" data-tab="reuse">公共 vs 独有代码</div>
+  <div class="tab" data-tab="flow">推理流程图</div>
+  <div class="tab" data-tab="cli">部署速查</div>
+</div>
+
+<main>
+
+  <!-- ============ 总览 ============ -->
+  <section class="panel active" id="overview">
+    <h2>核心结论</h2>
+    <div class="callout">
+      在 vLLM 实现中，三种 Qwen3 模型 <strong>共享同一份 Decoder 主干权重和前向计算</strong>（<code>Qwen3Model</code>），
+      只在<strong>最后一层"输出头"</strong>上做适配——LLM 用 <code>lm_head</code> 出 logits，Embedding 用 <code>Pooler+L2-Norm</code> 出向量，
+      Reranker 用 <code>score linear</code>（或 yes/no token logits）出相关性分数。
+    </div>
+
+    <div class="card-grid">
+      <div class="card llm">
+        <h4><span class="dot llm"></span>Qwen3 LLM</h4>
+        <p style="color:var(--text)">文本生成。保留 lm_head + Sampler。</p>
+        <ul>
+          <li>HF 例：<code>Qwen/Qwen3-8B</code></li>
+          <li>vLLM 类：<code>Qwen3ForCausalLM</code></li>
+          <li>API：<code>llm.generate()</code></li>
+        </ul>
+      </div>
+
+      <div class="card emb">
+        <h4><span class="dot emb"></span>Qwen3 Embedding</h4>
+        <p style="color:var(--text)">句向量。Pooling + L2 归一化。</p>
+        <ul>
+          <li>HF 例：<code>Qwen/Qwen3-Embedding-0.6B</code></li>
+          <li>vLLM 类：<code>as_embedding_model(Qwen3ForCausalLM)</code></li>
+          <li>API：<code>llm.embed()</code></li>
+        </ul>
+      </div>
+
+      <div class="card rer">
+        <h4><span class="dot rer"></span>Qwen3 Reranker</h4>
+        <p style="color:var(--text)">Q-D 相关性打分。Pooling + score linear。</p>
+        <ul>
+          <li>HF 例：<code>Qwen/Qwen3-Reranker-0.6B</code></li>
+          <li>vLLM 类：<code>Qwen3ForSequenceClassification</code></li>
+          <li>API：<code>llm.score()</code></li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>共享主干结构（Qwen3 vs Qwen2 的关键改动：qk-norm）</h3>
+    <div class="mermaid">
+flowchart TB
+    A["Token IDs"] --> B["VocabParallelEmbedding"]
+    B --> C["N × Qwen3DecoderLayer"]
+    subgraph LAYER ["单层 Qwen3DecoderLayer"]
+      direction TB
+      L1["input RMSNorm"] --> L2["Qwen3Attention<br/>QKVParallelLinear → q_norm + k_norm ★ → RoPE → GQA Attention"]
+      L2 --> L3["post RMSNorm"]
+      L3 --> L4["Qwen2MLP - SwiGLU<br/>gate_up_proj → SiLU → down_proj"]
+    end
+    C --> D["Final RMSNorm"]
+    D --> E{"任务分叉"}
+    style L2 fill:#7c2d12,color:#fff
+    </div>
+    <p style="font-size:12px;color:var(--text-dim)">★ qk-norm 是 Qwen3 区别于 Qwen2 的关键改动（<code>vllm/model_executor/models/qwen3.py:134</code>）：对 Q、K 按 head 维度做 RMSNorm 后再进 RoPE，提升训练稳定性。MLP/RoPE 仍复用 Qwen2 实现。</p>
+  </section>
+
+  <!-- ============ 三模型并排 ============ -->
+  <section class="panel" id="compare">
+    <h2>三模型推理路径并排对比</h2>
+    <p>从 hidden_states 流出主干那一刻起，三种模型走完全不同的输出路径。</p>
+
+    <div class="compare">
+      <div class="col llm">
+        <h3>🔴 LLM 生成</h3>
+        <div class="pipeline">
+          <div class="step">[Input IDs]</div>
+          <div class="arrow">↓</div>
+          <div class="step muted">VocabEmbedding</div>
+          <div class="step muted">Qwen3Model<br/>(N × DecoderLayer)</div>
+          <div class="step muted">Final RMSNorm</div>
+          <div class="arrow">↓ hidden_states [T, H]</div>
+          <div class="step">lm_head: ParallelLMHead<br/>Linear(H → vocab_size=151669)</div>
+          <div class="arrow">↓ logits [T, V]</div>
+          <div class="step">LogitsProcessor</div>
+          <div class="step">Sampler<br/>top-k / top-p / 温度</div>
+          <div class="arrow">↓</div>
+          <div class="step">Next Token ID<br/>循环直到 EOS</div>
+        </div>
+      </div>
+
+      <div class="col emb">
+        <h3>🔵 Embedding</h3>
+        <div class="pipeline">
+          <div class="step">[Input IDs]</div>
+          <div class="arrow">↓</div>
+          <div class="step muted">VocabEmbedding</div>
+          <div class="step muted">Qwen3Model<br/>(N × DecoderLayer)</div>
+          <div class="step muted">Final RMSNorm</div>
+          <div class="arrow">↓ hidden_states [T, H]</div>
+          <div class="step">LastPool<br/>取每条样本最后 token</div>
+          <div class="arrow">↓ pooled [B, H]</div>
+          <div class="step">(可选) ST Projector<br/>sentence-transformers Dense</div>
+          <div class="step">PoolerNormalize<br/>L2 归一化</div>
+          <div class="arrow">↓</div>
+          <div class="step">向量 [B, embed_dim]</div>
+        </div>
+      </div>
+
+      <div class="col rer">
+        <h3>🟢 Reranker</h3>
+        <div class="pipeline">
+          <div class="step">[Q + D] (jinja 模板拼接)</div>
+          <div class="arrow">↓</div>
+          <div class="step muted">VocabEmbedding</div>
+          <div class="step muted">Qwen3Model<br/>(N × DecoderLayer)</div>
+          <div class="step muted">Final RMSNorm</div>
+          <div class="arrow">↓ hidden_states [T, H]</div>
+          <div class="step">LastPool</div>
+          <div class="arrow">↓ pooled [B, H]</div>
+          <div class="step">score: ReplicatedLinear(H, 1)</div>
+          <div class="step">sigmoid</div>
+          <div class="arrow">↓</div>
+          <div class="step">相关性分数 [B] (0~1)</div>
+        </div>
+      </div>
+    </div>
+
+    <h3>关键差异速览表</h3>
+    <table>
+      <thead>
+        <tr><th>维度</th><th>Qwen3-LLM</th><th>Qwen3-Embedding</th><th>Qwen3-Reranker</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Decoder 主干</td><td colspan="3" style="text-align:center;color:#a78bfa">✅ 完全相同（同一份 Qwen3Model）</td></tr>
+        <tr><td>Attention 类型</td><td>DECODER (causal)</td><td>DECODER（可切 ENCODER_ONLY 双向）</td><td>DECODER</td></tr>
+        <tr><td>保留 lm_head</td><td><span class="pill yes">YES</span></td><td><span class="pill no">NO（被 delattr）</span></td><td>转换版 NO / 原始版 YES</td></tr>
+        <tr><td>额外参数</td><td>无</td><td>可选 ST Dense</td><td>score Linear(H,1)</td></tr>
+        <tr><td>Pooler</td><td>—</td><td>EmbeddingPoolerHead</td><td>ClassifierPoolerHead</td></tr>
+        <tr><td>Pooling 方法</td><td>—</td><td>LAST / MEAN / CLS</td><td>LAST</td></tr>
+        <tr><td>Activation</td><td>softmax+采样</td><td>L2 Normalize</td><td>sigmoid / softmax</td></tr>
+        <tr><td>vLLM runner</td><td>generate</td><td>pooling</td><td>pooling</td></tr>
+        <tr><td>vLLM task</td><td>—</td><td>embed</td><td>score</td></tr>
+        <tr><td>典型 API</td><td><code>llm.generate()</code></td><td><code>llm.embed()</code></td><td><code>llm.score()</code></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ============ Embedding 部署 ============ -->
+  <section class="panel" id="emb">
+    <h2>Qwen3 Embedding 部署详解</h2>
+
+    <h3>启动方式</h3>
+    <div class="cli"># 在线服务
+vllm serve Qwen/Qwen3-Embedding-0.6B --runner pooling --convert embed
+
+# 离线 Python
+from vllm import LLM
+llm = LLM(model="Qwen/Qwen3-Embedding-0.6B", runner="pooling", convert="embed")
+outputs = llm.embed(["你好世界", "vllm is fast"])
+for o in outputs:
+    print(o.outputs.embedding[:5])     # 前 5 维</div>
+
+    <div class="callout">
+      <strong>关键点：</strong>Qwen3-Embedding 模型在 HuggingFace 上的 <code>architectures</code> 通常是 <code>Qwen3Model</code> 或 <code>Qwen3ForCausalLM</code>，
+      并不是一个新架构。vLLM 通过 <strong><code>--convert embed</code></strong> 把同一个主干 + 一个 pooling 头自动组合起来。
+    </div>
+
+    <h3>部署调用链（自顶向下）</h3>
+    <div class="mermaid">
+flowchart TB
+    A["LLM(model=..., runner='pooling', convert='embed')"] --> B["ModelConfig.convert_type = 'embed'"]
+    B --> C["_get_model_architecture()<br/>vllm/model_executor/model_loader/utils.py:167"]
+    C --> D["as_embedding_model(Qwen3ForCausalLM)<br/>vllm/model_executor/models/adapters.py:239"]
+    D --> E["动态生成 ModelForEmbedding 类"]
+    E --> F1["删除 lm_head, logits_processor<br/>adapters.py:182-185"]
+    E --> F2["self.pooler = DispatchPooler.for_embedding(pooler_config)<br/>pooler/special.py:28"]
+    F2 --> G["EmbeddingPoolerHead<br/>pooler/seqwise/heads.py:33"]
+    G --> H1["pooling: LAST / CLS / MEAN"]
+    G --> H2["projector: 可选 ST Dense<br/>_load_st_projector"]
+    G --> H3["activation: PoolerNormalize (L2)"]
+    style D fill:#0e7490,color:#fff
+    style F2 fill:#0e7490,color:#fff
+    </div>
+
+    <h3>推理时数据形状变化</h3>
+    <table>
+      <thead><tr><th>阶段</th><th>输入 shape</th><th>输出 shape</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td><code>Qwen3Model.forward</code></td><td>[total_tokens]</td><td>[total_tokens, H]</td><td>共享主干（与 LLM 完全一致）</td></tr>
+        <tr><td><code>LastPool</code></td><td>[total_tokens, H]</td><td>[batch, H]</td><td>取每条样本最后一个 token 的隐藏态</td></tr>
+        <tr><td><code>EmbeddingPoolerHead</code></td><td>[batch, H]</td><td>[batch, embed_dim]</td><td>可选 Dense 投影 + L2 归一化</td></tr>
+      </tbody>
+    </table>
+
+    <h3>关键文件锚点</h3>
+    <table>
+      <tbody>
+        <tr><td>适配器入口</td><td><code class="path">vllm/model_executor/models/adapters.py:239</code> · <code>as_embedding_model</code></td></tr>
+        <tr><td>包装类工厂</td><td><code class="path">vllm/model_executor/models/adapters.py:159</code> · <code>_create_pooling_model_cls</code></td></tr>
+        <tr><td>Pooling 调度器</td><td><code class="path">vllm/model_executor/layers/pooler/special.py:24</code> · <code>DispatchPooler</code></td></tr>
+        <tr><td>Embedding 头</td><td><code class="path">vllm/model_executor/layers/pooler/seqwise/heads.py:33</code> · <code>EmbeddingPoolerHead</code></td></tr>
+        <tr><td>Pooling 方法</td><td><code class="path">vllm/model_executor/layers/pooler/seqwise/methods.py</code> · LAST / CLS / MEAN</td></tr>
+        <tr><td>ST Dense 加载</td><td><code class="path">vllm/model_executor/models/adapters.py:38</code> · <code>_load_st_projector</code></td></tr>
+        <tr><td>Embedding API 入口</td><td><code class="path">vllm/entrypoints/pooling/embed/</code></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ============ 公共 vs 独有 ============ -->
+  <section class="panel" id="reuse">
+    <h2>公共部分 vs 各自独有部分</h2>
+
+    <div class="legend">
+      <span><span class="dot shared"></span>公共代码（三模型完全共享）</span>
+      <span><span class="dot llm"></span>LLM 独有</span>
+      <span><span class="dot emb"></span>Embedding 独有</span>
+      <span><span class="dot rer"></span>Reranker 独有</span>
+    </div>
+
+    <div class="mermaid">
+flowchart LR
+    subgraph SHARED ["公共代码 - 100% 复用"]
+      direction TB
+      M["qwen3.py<br/>Qwen3Model<br/>Qwen3DecoderLayer<br/>Qwen3Attention<br/>含 qk-norm"]
+      L["layers/<br/>RMSNorm / RoPE /<br/>QKVParallelLinear /<br/>Attention kernel"]
+      D["v1 engine<br/>KV Cache /<br/>Scheduler / TP / PP"]
+    end
+    subgraph LLM ["LLM 独有"]
+      LH["ParallelLMHead"]
+      LP["LogitsProcessor"]
+      LS["Sampler"]
+    end
+    subgraph EMB ["Embedding 独有"]
+      EA["as_embedding_model adapter"]
+      EP["DispatchPooler.for_embedding"]
+      EH["EmbeddingPoolerHead<br/>LastPool + L2-Norm + ST projector"]
+    end
+    subgraph RER ["Reranker 独有"]
+      RA["as_seq_cls_model adapter"]
+      RC["Qwen3ForSequenceClassificationConfig"]
+      RS["score Linear(H, 1)"]
+      RP["ClassifierPoolerHead<br/>LastPool + sigmoid"]
+      RW["load_weights_using_from_2_way_softmax<br/>原始权重转换"]
+    end
+    SHARED --> LLM
+    SHARED --> EMB
+    SHARED --> RER
+    style SHARED fill:#3b1f7c,color:#fff
+    style LLM fill:#7f1d1d,color:#fff
+    style EMB fill:#0e7490,color:#fff
+    style RER fill:#14532d,color:#fff
+    </div>
+
+    <div class="card-grid">
+
+      <div class="card shared">
+        <h4><span class="dot shared"></span>公共部分（共享）</h4>
+        <ul>
+          <li><code>qwen3.py:56</code> · Qwen3Attention（含 qk-norm）</li>
+          <li><code>qwen3.py:157</code> · Qwen3DecoderLayer</li>
+          <li><code>qwen3.py:246</code> · Qwen3Model</li>
+          <li><code>qwen2.py:77</code> · Qwen2MLP（被 Qwen3 复用）</li>
+          <li><code>layers/layernorm.py</code> · RMSNorm</li>
+          <li><code>layers/rotary_embedding/</code> · RoPE</li>
+          <li><code>layers/linear.py</code> · QKV/Row Parallel Linear</li>
+          <li><code>attention/layer.py</code> · Attention 内核</li>
+          <li><code>v1/</code> · KV Cache, Scheduler, TP/PP</li>
+        </ul>
+      </div>
+
+      <div class="card llm">
+        <h4><span class="dot llm"></span>LLM 独有</h4>
+        <ul>
+          <li><code>qwen3.py:282</code> · ParallelLMHead（vocab_size 维输出）</li>
+          <li><code>qwen3.py:291</code> · LogitsProcessor</li>
+          <li><code>qwen3.py:319</code> · compute_logits</li>
+          <li><code>v1/sample/</code> · Sampler（top-k/top-p/温度）</li>
+        </ul>
+      </div>
+
+      <div class="card emb">
+        <h4><span class="dot emb"></span>Embedding 独有</h4>
+        <ul>
+          <li><code>adapters.py:239</code> · as_embedding_model（装饰器）</li>
+          <li><code>adapters.py:159</code> · _create_pooling_model_cls<br/>（运行时删 lm_head）</li>
+          <li><code>pooler/special.py:28</code> · DispatchPooler.for_embedding</li>
+          <li><code>pooler/seqwise/heads.py:33</code> · EmbeddingPoolerHead</li>
+          <li><code>pooler/seqwise/methods.py:48</code> · LastPool</li>
+          <li><code>adapters.py:38</code> · _load_st_projector</li>
+          <li><code>pooler/activations.py</code> · PoolerNormalize（L2）</li>
+          <li><code>v1/pool/metadata.py</code> · PoolingMetadata</li>
+          <li><code>entrypoints/pooling/embed/</code> · API 入口</li>
+        </ul>
+      </div>
+
+      <div class="card rer">
+        <h4><span class="dot rer"></span>Reranker 独有</h4>
+        <ul>
+          <li><code>adapters.py:269</code> · as_seq_cls_model（装饰器）</li>
+          <li><code>config.py:240</code> · Qwen3ForSequenceClassificationConfig</li>
+          <li><code>adapters.py:300</code> · score: ReplicatedLinear(H, num_labels)</li>
+          <li><code>pooler/special.py:37</code> · DispatchPooler.for_seq_cls</li>
+          <li><code>pooler/seqwise/heads.py:100</code> · ClassifierPoolerHead</li>
+          <li><code>adapters.py:384</code> · load_weights_using_from_2_way_softmax<br/>（原始权重的 yes/no → score 转换）</li>
+          <li><code>adapters.py:516</code> · seq_cls_model_loader 调度</li>
+          <li><code>examples/.../qwen3_reranker.jinja</code> · 提示词模板</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>设计精髓：</strong>三模型共享 100% 的 Decoder 主干 + 计算内核 + 分布式（TP/PP）+ KV Cache 实现。
+      新增一个 embedding/reranker 模型 <strong>不需要重写 Transformer</strong>，只需启动加 <code>--convert embed/classify</code>，
+      vLLM 会运行时动态生成 <code>ModelForEmbedding</code> / <code>ModelForSequenceClassification</code> 包装类。
+    </div>
+  </section>
+
+  <!-- ============ 推理流程 ============ -->
+  <section class="panel" id="flow">
+    <h2>推理时序图（三路径并排）</h2>
+    <div class="mermaid">
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant E as vLLM Engine
+    participant M as Qwen3Model 主干
+    participant H as 输出头
+
+    rect rgba(239,68,68,0.18)
+    Note over U,H: ① LLM 生成路径 Qwen3ForCausalLM
+    U->>E: llm.generate "写诗"
+    E->>M: forward input_ids
+    M-->>E: hidden_states T x H
+    E->>H: lm_head + LogitsProcessor + Sampler
+    H-->>U: 下一个 token id (循环直到 EOS)
+    end
+
+    rect rgba(6,182,212,0.18)
+    Note over U,H: ② Embedding 路径 Qwen3-Embedding
+    U->>E: llm.embed "你好"
+    E->>M: forward input_ids
+    M-->>E: hidden_states T x H
+    E->>H: LastPool + Dense + L2-Norm
+    H-->>U: 向量 B x embed_dim
+    end
+
+    rect rgba(34,197,94,0.18)
+    Note over U,H: ③ Reranker 路径 Qwen3-Reranker
+    U->>E: llm.score queries documents
+    E->>E: 应用 jinja 模板拼接 Q+D
+    E->>M: forward input_ids
+    M-->>E: hidden_states T x H
+    E->>H: LastPool + score Linear + sigmoid
+    H-->>U: 相关性分数 B
+    end
+    </div>
+
+    <h3>Reranker 的"两种实现"路径</h3>
+    <div class="mermaid">
+flowchart TB
+    HF["HuggingFace Repo"] --> CHK{"权重类型"}
+    CHK -->|"官方原始<br/>Qwen3-Reranker-0.6B"| O1["加载 lm_head 全权重"]
+    O1 --> O2["读取 yes / no token 在 lm_head 中的两行"]
+    O2 --> O3["score = w_yes - w_no<br/>塞入 score Linear(H, 1)"]
+    O3 --> O4["删除 lm_head<br/>节约 ~600MB 显存"]
+    CHK -->|"转换版<br/>tomaarsen seq-cls"| C1["直接加载 score 权重<br/>无需任何转换"]
+    O4 --> READY["Ready for score API"]
+    C1 --> READY
+    style O1 fill:#7c2d12,color:#fff
+    style C1 fill:#14532d,color:#fff
+    style READY fill:#0e7490,color:#fff
+    </div>
+    <p style="font-size:12px;color:var(--text-dim)">
+      <strong>为什么要转换？</strong>原始 reranker 通过取 yes/no 两个 token 的 logits 打分，需要计算 [batch, 151669] 的 logits，慢且占显存。
+      转换后只需算 [batch, 1]，且 vLLM 的 <code>score()</code> API 完全兼容。
+    </p>
+  </section>
+
+  <!-- ============ 部署速查 ============ -->
+  <section class="panel" id="cli">
+    <h2>部署速查（命令行）</h2>
+
+    <h3>① Qwen3 LLM</h3>
+    <div class="cli">vllm serve Qwen/Qwen3-8B
+# 或带量化
+vllm serve Qwen/Qwen3-8B --quantization awq</div>
+
+    <h3>② Qwen3 Embedding</h3>
+    <div class="cli">vllm serve Qwen/Qwen3-Embedding-0.6B \
+    --runner pooling \
+    --convert embed</div>
+    <p>调用 OpenAI 兼容的 <code>/v1/embeddings</code> 接口。</p>
+
+    <h3>③ Qwen3 Reranker（推荐：转换版）</h3>
+    <div class="cli">vllm serve tomaarsen/Qwen3-Reranker-0.6B-seq-cls \
+    --runner pooling</div>
+    <p>调用 <code>/v1/score</code> 或 <code>/v1/rerank</code> 接口。</p>
+
+    <h3>④ Qwen3 Reranker（原始官方权重）</h3>
+    <div class="cli">vllm serve Qwen/Qwen3-Reranker-0.6B --hf_overrides '{
+  "architectures": ["Qwen3ForSequenceClassification"],
+  "classifier_from_token": ["no", "yes"],
+  "is_original_qwen3_reranker": true
+}'</div>
+    <p>vLLM 会在加载时执行 <code>load_weights_using_from_2_way_softmax</code>，把 yes/no 两行权重压缩成 score linear。需要配合 <code>examples/pooling/score/template/qwen3_reranker.jinja</code> 提示词模板。</p>
+
+    <h3>⑤ Qwen3-VL-Reranker（多模态）</h3>
+    <div class="cli">vllm serve Qwen/Qwen3-VL-Reranker-2B --hf_overrides '{
+  "architectures": ["Qwen3VLForSequenceClassification"],
+  "classifier_from_token": ["no", "yes"],
+  "is_original_qwen3_reranker": true
+}'</div>
+
+    <h3>⑥ Qwen3-MoE 也走相同路径</h3>
+    <div class="cli"># MoE 版本同样支持 --convert
+vllm serve Qwen/Qwen3-30B-A3B
+vllm serve some-org/Qwen3-MoE-Embedding --runner pooling --convert embed</div>
+
+    <div class="callout">
+      <strong>坑提醒：</strong>
+      <ol style="margin:8px 0 0 20px;font-size:13px;line-height:1.8;">
+        <li>Embedding 模型 <strong>不能</strong>调 <code>llm.generate()</code>——lm_head 已被删除。</li>
+        <li>原始 Reranker <strong>必须</strong>用 jinja 模板，否则模型不会在结尾输出 yes/no。</li>
+        <li>Embedding 默认用 <strong>LAST pooling</strong>（decoder-only 没有 [CLS]）；如果是 <code>is_causal=False</code> 双向变体（如 gte-Qwen3），可改 MEAN。</li>
+        <li>多卡 TP 切分对 embedding 同样有效，pooling 后聚合到 hidden_size 维。</li>
+      </ol>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  生成时间：2026-04-29 · vLLM 仓库：<code>vllm-carr</code> · 由 repo-analyzer 技能产出
+</footer>
+
+<script>
+  // Mermaid init - 关闭自动启动，统一手动渲染，避免 hidden tab 渲染失败
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: 'dark',
+    securityLevel: 'loose',
+    themeVariables: {
+      primaryColor: '#1c2541',
+      primaryTextColor: '#e6e9f5',
+      primaryBorderColor: '#60a5fa',
+      lineColor: '#98a3c8',
+      secondaryColor: '#0e7490',
+      tertiaryColor: '#14532d',
+      background: '#0b1020',
+      fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
+      fontSize: '13px',
+    },
+    flowchart: { curve: 'basis', padding: 20, htmlLabels: true },
+    sequence: { actorMargin: 80, messageMargin: 30 }
+  });
+
+  // 把每个 .mermaid 的源码备份到 data-source，渲染失败可恢复重试
+  document.querySelectorAll('.mermaid').forEach((el, i) => {
+    el.dataset.source = el.textContent.trim();
+    el.id = el.id || `mmd-${i}`;
+  });
+
+  async function renderMermaidIn(panelId) {
+    const nodes = document.querySelectorAll(`#${panelId} .mermaid`);
+    for (const el of nodes) {
+      // 跳过已渲染
+      if (el.getAttribute('data-processed') === 'true') continue;
+      try {
+        const src = el.dataset.source;
+        const { svg } = await mermaid.render(`svg-${el.id}`, src);
+        el.innerHTML = svg;
+        el.setAttribute('data-processed', 'true');
+      } catch (e) {
+        el.innerHTML = `<pre style="color:#fca5a5;text-align:left;font-size:11px;white-space:pre-wrap">⚠ Mermaid 渲染失败: ${e.message}\n\n${el.dataset.source}</pre>`;
+        console.error('mermaid error in', panelId, e);
+      }
+    }
+  }
+
+  // 首屏渲染
+  document.addEventListener('DOMContentLoaded', () => {
+    renderMermaidIn('overview');
+  });
+
+  // Tabs
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      tab.classList.add('active');
+      const id = tab.dataset.tab;
+      document.getElementById(id).classList.add('active');
+      // 切换后再渲染该面板里的图（首次进入才会真正画）
+      renderMermaidIn(id);
+    });
+  });
+</script>
+
+</body>
+</html>

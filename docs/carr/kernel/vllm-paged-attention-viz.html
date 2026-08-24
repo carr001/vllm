@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>vLLM PagedAttention Kernel 可视化 · single_query_cached_kv_attention</title>
+<style>
+:root{
+  --bg:#0b1020; --panel:#121a32; --panel2:#1a2444; --line:#2a355d;
+  --fg:#e7ecff; --mute:#8b95c2; --accent:#7ab7ff; --accent2:#ffd166;
+  --hbm:#5a3a8a; --l2:#3b6e8f; --l1:#3a8a6f; --smem:#c0732e; --reg:#b04848;
+  --warp0:#5e90ff; --warp1:#ff8a5c; --warp2:#3ec48a; --warp3:#c463ff;
+  --read:#7ab7ff; --write:#ffd166; --compute:#ff7ab7;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.5}
+.app{display:grid;grid-template-columns:300px 1fr 360px;grid-template-rows:54px 1fr;height:100vh;gap:0}
+header{grid-column:1/-1;display:flex;align-items:center;padding:0 18px;background:linear-gradient(90deg,#152045,#0e1530);border-bottom:1px solid var(--line);gap:16px}
+header h1{font-size:15px;margin:0;letter-spacing:.3px}
+header .subtitle{color:var(--mute);font-size:12px}
+.controls{margin-left:auto;display:flex;gap:8px;align-items:center}
+.btn{background:var(--panel2);color:var(--fg);border:1px solid var(--line);padding:6px 12px;border-radius:6px;cursor:pointer;font-size:12px;transition:all .15s}
+.btn:hover{background:#243366}
+.btn.primary{background:#3a5cf0;border-color:#3a5cf0}
+.btn.primary:hover{background:#4a6cff}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+select{background:var(--panel2);color:var(--fg);border:1px solid var(--line);padding:5px 8px;border-radius:6px;font-size:12px;outline:none}
+
+aside.left{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:14px}
+aside.right{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:14px}
+main{overflow:auto;padding:14px;background:#0d1428}
+
+.section-title{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:1px;margin:14px 0 6px}
+.section-title:first-child{margin-top:0}
+
+.cfg-row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed #243366;font-family:"SF Mono",Menlo,monospace;font-size:11.5px}
+.cfg-row .k{color:var(--mute)}
+.cfg-row .v{color:var(--accent2);font-weight:600}
+
+.step-list{list-style:none;padding:0;margin:0}
+.step-list li{padding:8px 10px;margin:4px 0;background:var(--panel2);border-radius:5px;cursor:pointer;border-left:3px solid transparent;font-size:12px;transition:all .15s}
+.step-list li:hover{background:#1f2a52}
+.step-list li.active{border-left-color:var(--accent);background:#1f2c5e;color:#fff}
+.step-list li.done{opacity:.6}
+.step-list li .num{display:inline-block;width:18px;color:var(--mute);font-weight:600}
+
+/* Memory panels */
+.memory-stack{display:flex;flex-direction:column;gap:8px;margin-bottom:18px}
+.mem-panel{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:10px;transition:all .25s}
+.mem-panel.hbm{border-left:4px solid var(--hbm)}
+.mem-panel.l2{border-left:4px solid var(--l2)}
+.mem-panel.l1{border-left:4px solid var(--l1)}
+.mem-panel.smem{border-left:4px solid var(--smem)}
+.mem-panel.reg{border-left:4px solid var(--reg)}
+.mem-panel.active{box-shadow:0 0 0 2px var(--accent),0 0 24px rgba(122,183,255,.3);transform:translateX(3px)}
+.mem-panel h3{margin:0 0 6px;font-size:13px;display:flex;align-items:center;gap:8px}
+.mem-panel h3 .badge{background:rgba(255,255,255,.08);padding:1px 6px;border-radius:3px;font-size:10px;font-weight:400;color:var(--mute)}
+.mem-panel .desc{color:var(--mute);font-size:11px}
+
+.mem-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(28px,1fr));gap:2px;margin-top:8px}
+.cell{height:18px;background:#243366;border-radius:2px;font-size:9px;display:flex;align-items:center;justify-content:center;color:#aab;transition:all .25s;position:relative;overflow:hidden}
+.cell.read{background:var(--read);color:#000;animation:flash .8s ease-out}
+.cell.write{background:var(--write);color:#000;animation:flash .8s ease-out}
+.cell.compute{background:var(--compute);color:#fff}
+.cell.cached{background:#3b6e8f;color:#fff}
+.cell.staged{background:var(--smem);color:#fff}
+.cell.staged-q{background:#9d6db8;color:#fff}
+.cell.staged-l{background:#ce8b46;color:#fff}
+@keyframes flash{0%{transform:scale(1.4);box-shadow:0 0 12px currentColor}100%{transform:scale(1)}}
+
+/* Block diagram */
+.canvas-area{background:#0a1024;border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+.canvas-area h2{margin:0 0 10px;font-size:13px;color:var(--accent)}
+
+.sm-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+.warp-card{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px;font-size:11px;transition:all .25s}
+.warp-card.active{box-shadow:0 0 0 2px var(--accent2)}
+.warp-card.idle{opacity:.4}
+.warp-card .warp-title{font-weight:600;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center}
+.warp-card.w0 .warp-title{color:var(--warp0)}
+.warp-card.w1 .warp-title{color:var(--warp1)}
+.warp-card.w2 .warp-title{color:var(--warp2)}
+.warp-card.w3 .warp-title{color:var(--warp3)}
+.warp-card .warp-task{color:var(--mute);font-size:10.5px;line-height:1.4;min-height:32px}
+.warp-card .warp-data{font-family:"SF Mono",monospace;font-size:10px;color:var(--accent2);margin-top:4px}
+
+.thread-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:1px;margin-top:6px}
+.thread{height:14px;background:#243366;border-radius:2px;font-size:8px;display:flex;align-items:center;justify-content:center;color:#7a85aa}
+.thread.g0{background:#3a4c8a}
+.thread.g1{background:#4a3a8a}
+.thread.g2{background:#7a3a8a}
+.thread.g3{background:#8a3a5a}
+.thread.active{outline:1px solid var(--accent2)}
+
+/* Right side */
+.code-block{background:#0a1024;border:1px solid var(--line);border-radius:6px;padding:10px;font-family:"SF Mono",Menlo,monospace;font-size:11px;line-height:1.55;overflow-x:auto;white-space:pre;color:#cfd5ff}
+.code-block .k{color:#ff79c6}
+.code-block .c{color:#6272a4;font-style:italic}
+.code-block .s{color:#f1fa8c}
+.code-block .n{color:#bd93f9}
+.code-block .h{background:rgba(122,183,255,.15);display:inline-block;width:100%}
+
+.explain{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:10px;font-size:12px;line-height:1.7;margin-bottom:12px}
+.explain .label{display:inline-block;background:var(--accent);color:#000;padding:1px 6px;border-radius:3px;font-size:10px;font-weight:600;margin-right:6px}
+.explain b{color:var(--accent2)}
+
+.legend{display:flex;flex-wrap:wrap;gap:6px;font-size:10px;margin-top:8px}
+.legend span{background:var(--panel2);padding:2px 6px;border-radius:3px;display:inline-flex;align-items:center;gap:4px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px}
+
+.flow-arrow{position:relative;height:24px;display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:14px}
+
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.metric{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:6px 8px}
+.metric .v{font-size:16px;font-weight:600;color:var(--accent2)}
+.metric .k{font-size:10px;color:var(--mute)}
+
+.progress{height:4px;background:#243366;border-radius:2px;overflow:hidden;margin:6px 0 0}
+.progress-bar{height:100%;background:linear-gradient(90deg,#3a5cf0,#7ab7ff);transition:width .25s}
+
+.pill{display:inline-block;background:rgba(122,183,255,.15);color:var(--accent);padding:1px 6px;border-radius:8px;font-size:10px;margin-left:4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>🚀 vLLM PagedAttention Kernel 可视化</h1>
+    <span class="subtitle">single_query_cached_kv_attention_kernel · 逐步演示</span>
+    <div class="controls">
+      <select id="example-select"></select>
+      <button class="btn" id="btn-prev">◀ 上一步</button>
+      <button class="btn primary" id="btn-next">下一步 ▶</button>
+      <button class="btn" id="btn-play">▶ 自动播放</button>
+      <button class="btn" id="btn-reset">⟲ 重置</button>
+    </div>
+  </header>
+
+  <!-- LEFT: configs + steps -->
+  <aside class="left">
+    <div class="section-title">📐 当前示例配置</div>
+    <div id="cfg-panel"></div>
+
+    <div class="section-title">📊 派生参数</div>
+    <div id="derived-panel"></div>
+
+    <div class="section-title">🎯 算法步骤（共 <span id="total-steps">0</span> 步）</div>
+    <ul class="step-list" id="step-list"></ul>
+  </aside>
+
+  <!-- CENTER: visualization canvas -->
+  <main>
+    <div class="canvas-area">
+      <h2>💾 内存层级 · 数据流向</h2>
+      <div class="memory-stack">
+        <div class="mem-panel hbm" id="mem-hbm">
+          <h3>HBM <span class="badge">全局显存 · ~80GB · 1.5TB/s</span></h3>
+          <div class="desc">存储 Q [num_seqs, num_heads, head_size]、K/V Cache（按 block 分页）、block_tables、context_lens、out</div>
+          <div class="mem-grid" id="hbm-grid"></div>
+        </div>
+        <div class="flow-arrow">↓ 通过 L2 缓存读取</div>
+        <div class="mem-panel l2" id="mem-l2">
+          <h3>L2 Cache <span class="badge">~40MB · 全 SM 共享</span></h3>
+          <div class="desc">缓存最近访问的 KV block，提高 PagedAttention 多 warp 并行下的命中率</div>
+          <div class="mem-grid" id="l2-grid"></div>
+        </div>
+        <div class="flow-arrow">↓ 进入 SM</div>
+        <div class="mem-panel l1" id="mem-l1">
+          <h3>L1 Cache <span class="badge">~128KB / SM · 与 SMEM 共配置</span></h3>
+          <div class="desc">硬件管理，用于 K/V cache 加载到寄存器途中的临时缓冲</div>
+        </div>
+        <div class="flow-arrow">↕</div>
+        <div class="mem-panel smem" id="mem-smem">
+          <h3>Shared Memory <span class="badge">~48-228KB / SM · Block 内共享</span></h3>
+          <div class="desc">存放 q_vecs（Q 副本）+ logits（softmax 中间值）+ red_smem（warp 间归约）</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div>
+              <div style="font-size:10px;color:var(--mute);margin-bottom:4px">q_vecs (常驻)</div>
+              <div class="mem-grid" id="smem-q"></div>
+            </div>
+            <div>
+              <div style="font-size:10px;color:var(--mute);margin-bottom:4px">logits (按 token)</div>
+              <div class="mem-grid" id="smem-logits"></div>
+            </div>
+          </div>
+          <div style="font-size:10px;color:var(--mute);margin-top:6px">red_smem (NUM_WARPS×2 floats)：用于 max/sum 跨 warp 归约</div>
+        </div>
+        <div class="flow-arrow">↕</div>
+        <div class="mem-panel reg" id="mem-reg">
+          <h3>Registers <span class="badge">~64K / SM · 每线程私有</span></h3>
+          <div class="desc">存放 k_vecs / v_vec / accs[NUM_ROWS_PER_THREAD] / qk_max / exp_sum 等</div>
+        </div>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--read)"></i>读</span>
+        <span><i style="background:var(--write)"></i>写</span>
+        <span><i style="background:var(--compute)"></i>计算</span>
+        <span><i style="background:var(--cached)"></i>已加载</span>
+        <span><i style="background:var(--smem)"></i>SMEM staged</span>
+      </div>
+    </div>
+
+    <div class="canvas-area">
+      <h2>⚡ SM 内的 Warp 与线程组分工 <span class="pill" id="block-info">Block(head_idx=0, seq_idx=0)</span></h2>
+      <div class="sm-grid" id="warp-grid"></div>
+      <div style="margin-top:10px;font-size:11px;color:var(--mute)">每个 Warp 有 32 个线程；按 QK_GROUP_SIZE 划分为多个 QK 组（每组协作处理一个 token 的 dot product）</div>
+    </div>
+
+    <div class="canvas-area">
+      <h2>🔢 中间数值（示意） <span class="pill" id="iter-info">—</span></h2>
+      <div class="metrics" id="metrics"></div>
+    </div>
+  </main>
+
+  <!-- RIGHT: code + explanation -->
+  <aside class="right">
+    <div class="section-title">📝 当前步骤说明</div>
+    <div class="explain" id="explain"></div>
+
+    <div class="section-title">💻 对应代码</div>
+    <div class="code-block" id="code-block"></div>
+
+    <div class="section-title">📈 进度</div>
+    <div class="progress"><div class="progress-bar" id="progress-bar" style="width:0%"></div></div>
+    <div style="font-size:11px;color:var(--mute);margin-top:4px"><span id="step-pos">0/0</span></div>
+  </aside>
+</div>
+
+<script>
+// ==========================================================
+// 示例配置（每个示例对应一组模板参数 + 派生量）
+// ==========================================================
+const EXAMPLES = [
+  {
+    name: "示例 1：HEAD=64 / BLOCK=16 / THREADS=128（基础）",
+    HEAD_SIZE: 64, BLOCK_SIZE: 16, NUM_THREADS: 128, dtype: "half",
+    context_len: 48, num_heads: 8, num_seqs: 2,
+  },
+  {
+    name: "示例 2：HEAD=128 / BLOCK=16 / THREADS=128（典型 Llama2-7B）",
+    HEAD_SIZE: 128, BLOCK_SIZE: 16, NUM_THREADS: 128, dtype: "half",
+    context_len: 80, num_heads: 32, num_seqs: 1,
+  },
+  {
+    name: "示例 3：HEAD=128 / BLOCK=32 / THREADS=128（大 block）",
+    HEAD_SIZE: 128, BLOCK_SIZE: 32, NUM_THREADS: 128, dtype: "half",
+    context_len: 96, num_heads: 32, num_seqs: 1,
+  },
+];
+
+function deriveCfg(c){
+  const WARP_SIZE = 32;
+  const QK_GROUP_SIZE = Math.max(WARP_SIZE / c.BLOCK_SIZE, 1);
+  const NUM_QK_GROUPS = c.NUM_THREADS / QK_GROUP_SIZE;
+  const NUM_TOKENS_PER_QK_GROUP = Math.ceil(c.BLOCK_SIZE / WARP_SIZE);
+  const NUM_WARPS = c.NUM_THREADS / WARP_SIZE;
+  const dtype_size = c.dtype==="half"?2:c.dtype==="bfloat16"?2:4;
+  const VEC_SIZE = Math.max(Math.floor(16 / (QK_GROUP_SIZE * dtype_size)), 1);
+  const NUM_HEAD_ELEMS_PER_THREAD = c.HEAD_SIZE / QK_GROUP_SIZE;
+  const NUM_HEAD_VECS_PER_THREAD = NUM_HEAD_ELEMS_PER_THREAD / VEC_SIZE;
+  const x = 16 / dtype_size;
+  const num_blocks = Math.ceil(c.context_len / c.BLOCK_SIZE);
+  const V_VEC_SIZE = Math.min(16/dtype_size, c.BLOCK_SIZE);
+  const NUM_V_VECS_PER_ROW = c.BLOCK_SIZE / V_VEC_SIZE;
+  const NUM_ROWS_PER_ITER = WARP_SIZE / NUM_V_VECS_PER_ROW;
+  const NUM_ROWS_PER_THREAD = Math.ceil(c.HEAD_SIZE / NUM_ROWS_PER_ITER);
+  return {
+    WARP_SIZE, QK_GROUP_SIZE, NUM_QK_GROUPS, NUM_TOKENS_PER_QK_GROUP,
+    NUM_WARPS, VEC_SIZE, NUM_HEAD_ELEMS_PER_THREAD, NUM_HEAD_VECS_PER_THREAD,
+    x, num_blocks, V_VEC_SIZE, NUM_V_VECS_PER_ROW, NUM_ROWS_PER_ITER, NUM_ROWS_PER_THREAD
+  };
+}
+
+// ==========================================================
+// 步骤生成器：根据当前 example 动态生成完整步骤序列
+// ==========================================================
+function buildSteps(cfg, d){
+  const steps = [];
+
+  // ---------- Stage 1: Kernel launch ----------
+  steps.push({
+    stage:"启动 Kernel",
+    title:"1. Grid/Block 启动",
+    desc:`Host 侧调用 <b>kernel&lt;&lt;&lt;Grid(${cfg.num_heads},${cfg.num_seqs}), Block(${cfg.NUM_THREADS}), shared_mem_size&gt;&gt;&gt;</b>。每个 Block 处理一个 (head_idx, seq_idx) 组合。当前演示：head_idx=0, seq_idx=0。Block 内 ${cfg.NUM_THREADS} 个线程会被分到 <b>${d.NUM_WARPS}</b> 个 warp。`,
+    code:[
+      ['c','// 启动配置（Host 侧）'],
+      ['p','dim3 grid(num_heads, num_seqs);   '],['c','// (', cfg.num_heads, ',', cfg.num_seqs, ')'],
+      ['p','\ndim3 block(NUM_THREADS);          '],['c','// (', cfg.NUM_THREADS, ')'],
+      ['p','\nkernel<<<grid, block, shared_mem_size, stream>>>(...)'],
+    ],
+    active:{warps:Array(d.NUM_WARPS).fill(true), mem:["hbm"]},
+    metrics:[
+      {k:"Block 数",v:cfg.num_heads*cfg.num_seqs},
+      {k:"每 Block 线程",v:cfg.NUM_THREADS},
+      {k:"Warp / Block",v:d.NUM_WARPS},
+      {k:"SMEM / Block",v:Math.max(cfg.context_len*4, (d.NUM_WARPS/2)*cfg.HEAD_SIZE*4)+" B"},
+    ],
+    warpTasks:Array(d.NUM_WARPS).fill("等待启动..."),
+  });
+
+  // ---------- Stage 2: Load Q to SMEM ----------
+  steps.push({
+    stage:"加载 Query",
+    title:"2. Q 从 HBM → SMEM (q_vecs)",
+    desc:`Block 中所有线程协作把当前 (seq=0,head=0) 的 Query 向量（共 <b>${cfg.HEAD_SIZE}</b> 个元素）从 HBM 加载到 shared memory 中的 <code>q_vecs[QK_GROUP_SIZE][NUM_HEAD_VECS_PER_THREAD]</code>。每个线程负责其中 <b>${d.NUM_HEAD_VECS_PER_THREAD}</b> 个向量。结尾 <code>__syncthreads()</code> 确保所有 warp 看到完整 Q。`,
+    code:[
+      ['c','// 行 125-132'],
+      ['k','const '],['p','scalar_t* q_ptr = q + seq_idx * q_stride + head_idx * HEAD_SIZE;'],
+      ['p','\n__shared__ Q_vec q_vecs[QK_GROUP_SIZE][NUM_HEAD_VECS_PER_THREAD];'],
+      ['k','\n#pragma unroll\n'],
+      ['k','for'],['p','(int i = qk_group_idx; i < NUM_HEAD_VECS_PER_THREAD; i += NUM_QK_GROUPS) {'],
+      ['p','\n  q_vecs[qk_group_offset][i] = *reinterpret_cast<const Q_vec*>(q_ptr + ...);'],
+      ['p','\n}'],
+      ['p','\n__syncthreads();'],
+    ],
+    active:{warps:Array(d.NUM_WARPS).fill(true),mem:["hbm","l2","l1","smem"],smemQ:true,hbmQ:true},
+    warpTasks:Array(d.NUM_WARPS).fill(`协作加载 Q 到 q_vecs`),
+    metrics:[
+      {k:"Q 元素数", v:cfg.HEAD_SIZE},
+      {k:"VEC_SIZE", v:d.VEC_SIZE},
+      {k:"每线程加载向量", v:d.NUM_HEAD_VECS_PER_THREAD},
+      {k:"SMEM 占用 q_vecs", v:cfg.HEAD_SIZE*2 + " B"},
+    ],
+  });
+
+  // ---------- Stage 3: KV block loop intro ----------
+  steps.push({
+    stage:"外层循环",
+    title:`3. 准备遍历 ${d.num_blocks} 个 KV Block`,
+    desc:`<code>context_len=${cfg.context_len}</code>，按 BLOCK_SIZE=${cfg.BLOCK_SIZE} 分页 → 共 <b>${d.num_blocks}</b> 个 KV block。<b>每个 warp 处理一个 block</b>，循环步长是 NUM_WARPS=${d.NUM_WARPS}。<br>所以分配关系：<br>${Array.from({length:d.num_blocks},(_,i)=>`block ${i} → warp ${i%d.NUM_WARPS}`).join('，')}。`,
+    code:[
+      ['c','// 行 146-154'],
+      ['k','const '],['p','int* block_table = block_tables + seq_idx * max_num_blocks_per_seq;'],
+      ['k','\nconst '],['p','int context_len = context_lens[seq_idx];   '],['c','// = '+cfg.context_len],
+      ['k','\nconst '],['p','int num_blocks = (context_len + BLOCK_SIZE - 1) / BLOCK_SIZE;  '],['c','// = '+d.num_blocks],
+      ['k','\nfor'],['p',' (int block_idx = warp_idx; block_idx < num_blocks; block_idx += NUM_WARPS) {'],
+      ['p','\n  ...'],['p','\n}'],
+    ],
+    active:{warps:Array(d.NUM_WARPS).fill(true),mem:["hbm"]},
+    warpTasks:Array.from({length:d.NUM_WARPS},(_,w)=>{
+      const myBlocks=[]; for(let b=w;b<d.num_blocks;b+=d.NUM_WARPS) myBlocks.push(b);
+      return myBlocks.length?`处理 block ${myBlocks.join(',')}`:"无任务（空闲）";
+    }),
+    metrics:[
+      {k:"context_len", v:cfg.context_len},
+      {k:"num_blocks", v:d.num_blocks},
+      {k:"每 warp block 数", v:Math.ceil(d.num_blocks/d.NUM_WARPS)},
+      {k:"线程组(QK组)/warp", v:d.NUM_QK_GROUPS/d.NUM_WARPS},
+    ],
+  });
+
+  // ---------- Stage 4-N: For each KV block, compute QK ----------
+  for(let blockIter=0; blockIter<Math.min(d.num_blocks, d.NUM_WARPS+1); blockIter++){
+    const ownerWarp = blockIter % d.NUM_WARPS;
+    steps.push({
+      stage:`QK 计算 [block ${blockIter}]`,
+      title:`4.${blockIter+1} Warp ${ownerWarp} 处理 KV block ${blockIter}：加载 Key + dot 积`,
+      desc:`Warp ${ownerWarp} 负责 KV block ${blockIter}（physical_block=block_table[${blockIter}]）。<br>warp 内 32 个线程按 <b>QK_GROUP_SIZE=${d.QK_GROUP_SIZE}</b> 分成 <b>${32/d.QK_GROUP_SIZE}</b> 个 QK 组，每组协作处理一个 token 的 K 向量。<br>每组内 ${d.QK_GROUP_SIZE} 个线程通过 vec_size=${d.VEC_SIZE} 的向量化 load 从 HBM 取 K（途中走 L2 → L1 → 寄存器），然后用 <code>Qk_dot::dot()</code> 做组内归约求 q·k，乘以 scale 后写入 <code>logits[token_idx]</code>（SMEM）。<br>组内 leader (qk_group_offset==0) 同时更新本地 <code>qk_max</code>。`,
+      code:[
+        ['c',`// 行 162-192 · 当前 block_idx=${blockIter}, warp ${ownerWarp}`],
+        ['k','for'],['p',' (int i = 0; i < NUM_TOKENS_PER_QK_GROUP; i++) {'],
+        ['p','\n  K_vec k_vecs[NUM_HEAD_VECS_PER_THREAD];'],
+        ['k','\n  for'],['p',' (int j = 0; j < NUM_HEAD_VECS_PER_THREAD; j++) {'],
+        ['p','\n    k_vecs[j] = *reinterpret_cast<const K_vec*>(k_ptr + ...);  '],['c','// HBM→reg'],
+        ['p','\n  }'],
+        ['k','\n  float'],['p',' qk = scale * Qk_dot<scalar_t,QK_GROUP_SIZE>::dot(q_vecs[qk_group_offset], k_vecs);'],
+        ['k','\n  if'],['p',' (qk_group_offset == 0) {'],
+        ['p','\n    logits[token_idx] = mask ? 0.f : qk;        '],['c','// → SMEM'],
+        ['p','\n    qk_max = mask ? qk_max : fmaxf(qk_max, qk);'],
+        ['p','\n  }'],
+        ['p','\n}'],
+      ],
+      active:{
+        warps:Array(d.NUM_WARPS).fill(false).map((_,i)=>i===ownerWarp),
+        mem:["hbm","l2","l1","reg","smem"],
+        kvBlock:blockIter,
+        smemLogits:Array.from({length:cfg.BLOCK_SIZE},(_,i)=>blockIter*cfg.BLOCK_SIZE+i).filter(t=>t<cfg.context_len),
+      },
+      warpTasks:Array.from({length:d.NUM_WARPS},(_,w)=>{
+        if(w===ownerWarp) return `加载 K[block ${blockIter}]，做 QK dot product，写 logits[${blockIter*cfg.BLOCK_SIZE}..${(blockIter+1)*cfg.BLOCK_SIZE-1}]`;
+        // other warps may be processing different blocks
+        const otherBlock = w + Math.floor(blockIter/d.NUM_WARPS)*d.NUM_WARPS;
+        if(otherBlock<d.num_blocks && otherBlock!==blockIter) return `处理 block ${otherBlock}`;
+        return "等待/已完成";
+      }),
+      metrics:[
+        {k:"Token 范围", v:`[${blockIter*cfg.BLOCK_SIZE}, ${Math.min((blockIter+1)*cfg.BLOCK_SIZE,cfg.context_len)})`},
+        {k:"Warp 内 QK 组数", v:32/d.QK_GROUP_SIZE},
+        {k:"K 向量大小 VEC_SIZE", v:d.VEC_SIZE},
+        {k:"组内 dot reduce", v:`${d.QK_GROUP_SIZE}-way`},
+      ],
+      iter:`block_idx=${blockIter}, owner warp=${ownerWarp}`,
+    });
+    if(blockIter>=d.NUM_WARPS-1 && blockIter<d.num_blocks-1){
+      // skip detailed steps for remaining iterations, add a summary
+      steps.push({
+        stage:"循环展开（略）",
+        title:`4.x 剩余 ${d.num_blocks-d.NUM_WARPS} 个 block 重复上述过程`,
+        desc:`接下来的循环把 block ${d.NUM_WARPS} ~ ${d.num_blocks-1} 按相同方式分给各个 warp，全部 logits 写满 SMEM。`,
+        code:[['c','// 重复上面的 QK 计算流程，直到 num_blocks 个 block 处理完']],
+        active:{warps:Array(d.NUM_WARPS).fill(true),mem:["hbm","l2","smem"],smemLogits:Array.from({length:cfg.context_len},(_,i)=>i)},
+        warpTasks:Array(d.NUM_WARPS).fill("继续处理后续 block"),
+        metrics:[{k:"剩余 block",v:d.num_blocks-d.NUM_WARPS},{k:"已写 logits",v:cfg.context_len}],
+      });
+      break;
+    }
+  }
+
+  // ---------- Stage 5: max reduction ----------
+  steps.push({
+    stage:"求 qk_max",
+    title:"5. Warp 内 + Block 内 求 qk_max（用于 softmax 数值稳定）",
+    desc:`先在每个 warp 内部用 <code>__shfl_xor_sync</code> 做 butterfly reduction，把 max 收集到 lane 0。<br>各 warp 的 max 写入 <code>red_smem[warp_idx]</code>，<code>__syncthreads()</code> 后由前 ${d.NUM_WARPS} 个线程再做一次 shfl reduction，最后用 <code>__shfl_sync(...,0)</code> 广播给所有线程。`,
+    code:[
+      ['c','// 行 198-215'],
+      ['k','#pragma unroll\n'],
+      ['k','for'],['p',' (int mask = WARP_SIZE/2; mask >= QK_GROUP_SIZE; mask /= 2)'],
+      ['p','\n  qk_max = fmaxf(qk_max, __shfl_xor_sync(-1u, qk_max, mask));'],
+      ['k','\nif'],['p',' (lane == 0) red_smem[warp_idx] = qk_max;'],
+      ['p','\n__syncthreads();'],
+      ['p','\nqk_max = lane < NUM_WARPS ? red_smem[lane] : -FLT_MAX;'],
+      ['k','\nfor'],['p',' (int mask = NUM_WARPS/2; mask >= 1; mask /= 2)'],
+      ['p','\n  qk_max = fmaxf(qk_max, __shfl_xor_sync(-1u, qk_max, mask));'],
+      ['p','\nqk_max = __shfl_sync(-1u, qk_max, 0);  '],['c','// broadcast'],
+    ],
+    active:{warps:Array(d.NUM_WARPS).fill(true),mem:["smem","reg"],redSmem:true},
+    warpTasks:Array.from({length:d.NUM_WARPS},(_,w)=>`warp ${w} 内求 max → red_smem[${w}]`),
+    metrics:[
+      {k:"warp 内 reduce 步数", v:Math.log2(32/d.QK_GROUP_SIZE)},
+      {k:"跨 warp reduce 步数", v:Math.log2(d.NUM_WARPS)},
+      {k:"屏障次数", v:1},
+      {k:"广播后所有线程", v:"qk_max 一致"},
+    ],
+  });
+
+  // ---------- Stage 6: softmax ----------
+  steps.push({
+    stage:"Softmax",
+    title:"6. exp + sum + 归一化",
+    desc:`所有线程跨步遍历 <code>logits[0..context_len)</code>：每个线程算自己负责的几个 token 的 <code>exp(logits[i] - qk_max)</code>，写回 logits 并累加 exp_sum。<br>调用 <code>block_sum&lt;NUM_WARPS&gt;</code> 跨 block 求总和（warp 内 shfl + red_smem + warp 间 shfl + 广播）。<br>最后 <code>logits[i] *= 1/exp_sum</code> 完成归一化。结尾 syncthreads 后 logits 中存放的就是 softmax 概率。`,
+    code:[
+      ['c','// 行 217-231'],
+      ['k','float'],['p',' exp_sum = 0.f;'],
+      ['k','\nfor'],['p',' (int i = thread_idx; i < context_len; i += NUM_THREADS) {'],
+      ['k','\n  float'],['p',' val = __expf(logits[i] - qk_max);'],
+      ['p','\n  logits[i] = val;'],
+      ['p','\n  exp_sum += val;'],
+      ['p','\n}'],
+      ['p','\nexp_sum = block_sum<NUM_WARPS>(&red_smem[NUM_WARPS], exp_sum);'],
+      ['k','\nconst float'],['p',' inv_sum = __fdividef(1.f, exp_sum + 1e-6f);'],
+      ['k','\nfor'],['p',' (int i = thread_idx; i < context_len; i += NUM_THREADS)'],
+      ['p','\n  logits[i] *= inv_sum;'],
+      ['p','\n__syncthreads();'],
+    ],
+    active:{warps:Array(d.NUM_WARPS).fill(true),mem:["smem","reg"],
+      smemLogits:Array.from({length:cfg.context_len},(_,i)=>i)},
+    warpTasks:Array(d.NUM_WARPS).fill(`跨步处理 logits（每线程 ${Math.ceil(cfg.context_len/cfg.NUM_THREADS)} 个）`),
+    metrics:[
+      {k:"每线程 token 数", v:Math.ceil(cfg.context_len/cfg.NUM_THREADS)},
+      {k:"block_sum 调用", v:1},
+      {k:"屏障次数", v:1},
+      {k:"输出", v:"softmax 概率"},
+    ],
+  });
+
+  // ---------- Stage 7: V cache loading + accumulation ----------
+  steps.push({
+    stage:"加权 V",
+    title:"7. 遍历 KV block：加载 V，乘 logits，累加到 accs",
+    desc:`再次按 warp 分配 block。这次每线程负责 <b>NUM_ROWS_PER_THREAD=${d.NUM_ROWS_PER_THREAD}</b> 行的输出累加。<br>每线程从 SMEM 加载本 block 对应的 logits 段（<code>logits_vec</code>），从 HBM 加载 <code>v_vec</code>（V_VEC_SIZE=${d.V_VEC_SIZE}），做 <code>accs[i] += dot(logits_vec, v_vec)</code>。<br>对最后一个 block 还要 mask 掉超出 context_len 的位置（防 NaN）。所有部分和暂存在每个线程的寄存器 <code>accs[]</code>。`,
+    code:[
+      ['c','// 行 252-280'],
+      ['k','for'],['p',' (int block_idx = warp_idx; block_idx < num_blocks; block_idx += NUM_WARPS) {'],
+      ['p','\n  L_vec logits_vec;'],
+      ['p','\n  from_float(logits_vec, *(Float_L_vec*)(logits + token_idx));   '],['c','// SMEM→reg'],
+      ['k','\n#pragma unroll\n'],
+      ['k','  for'],['p',' (int i = 0; i < NUM_ROWS_PER_THREAD; i++) {'],
+      ['p','\n    V_vec v_vec = *(const V_vec*)(v_ptr + offset);              '],['c','// HBM→reg'],
+      ['k','\n    if'],['p',' (block_idx == num_blocks-1) { /* mask out-of-context */ }'],
+      ['p','\n    accs[i] += dot(logits_vec, v_vec);                          '],['c','// 累加'],
+      ['p','\n  }'],
+      ['p','\n}'],
+    ],
+    active:{warps:Array(d.NUM_WARPS).fill(true),mem:["hbm","l2","reg","smem"]},
+    warpTasks:Array.from({length:d.NUM_WARPS},(_,w)=>`处理自己分到的 V block，累加到 accs[${d.NUM_ROWS_PER_THREAD}]`),
+    metrics:[
+      {k:"NUM_ROWS_PER_THREAD", v:d.NUM_ROWS_PER_THREAD},
+      {k:"V_VEC_SIZE", v:d.V_VEC_SIZE},
+      {k:"每 warp 行数", v:32/d.NUM_V_VECS_PER_ROW},
+      {k:"累加器位置", v:"寄存器"},
+    ],
+  });
+
+  // ---------- Stage 8: warp-level reduce ----------
+  steps.push({
+    stage:"Warp 内归约",
+    title:"8. Warp 内：将同一行 V 的不同列累加到一个线程",
+    desc:`<code>NUM_V_VECS_PER_ROW</code> 个线程负责同一行的不同列，需要把它们的 accs 加起来。用 <code>__shfl_xor_sync</code> 做半-half reduction，把每行的总和聚到 lane % NUM_V_VECS_PER_ROW == 0 的线程上。`,
+    code:[
+      ['c','// 行 283-291'],
+      ['k','#pragma unroll\n'],
+      ['k','for'],['p',' (int i = 0; i < NUM_ROWS_PER_THREAD; i++) {'],
+      ['k','\n  float'],['p',' acc = accs[i];'],
+      ['k','\n  for'],['p',' (int mask = NUM_V_VECS_PER_ROW/2; mask >= 1; mask /= 2)'],
+      ['p','\n    acc += __shfl_xor_sync(-1u, acc, mask);'],
+      ['p','\n  accs[i] = acc;'],
+      ['p','\n}'],
+    ],
+    active:{warps:Array(d.NUM_WARPS).fill(true),mem:["reg"]},
+    warpTasks:Array(d.NUM_WARPS).fill(`warp 内 ${d.NUM_V_VECS_PER_ROW}-way reduce`),
+    metrics:[
+      {k:"NUM_V_VECS_PER_ROW", v:d.NUM_V_VECS_PER_ROW},
+      {k:"reduce 步数", v:Math.log2(d.NUM_V_VECS_PER_ROW)||0},
+    ],
+  });
+
+  // ---------- Stage 9: cross-warp reduce ----------
+  steps.push({
+    stage:"跨 Warp 归约",
+    title:`9. 跨 warp 归约：${d.NUM_WARPS} → ${d.NUM_WARPS/2} → ... → 1`,
+    desc:`每个 warp 都算了部分输出，需要相加。用 SMEM 中的 out_smem（与 logits 复用同一段 SMEM，所以前面要 syncthreads）做对折归约：<br>第 i 步上半部分 warp 写 SMEM，下半部分读并累加，barrier 后规模减半，直到只剩 warp 0。`,
+    code:[
+      ['c','// 行 295-327'],
+      ['p','__syncthreads();   '],['c','// SMEM 复用 logits → out_smem'],
+      ['k','\nfloat'],['p','* out_smem = (float*)shared_mem;'],
+      ['k','\nfor'],['p',' (int i = NUM_WARPS; i > 1; i /= 2) {'],
+      ['k','\n  int'],['p',' mid = i / 2;'],
+      ['k','\n  if'],['p',' (warp_idx >= mid && warp_idx < i) { /* upper warps write SMEM */ }'],
+      ['p','\n  __syncthreads();'],
+      ['k','\n  if'],['p',' (warp_idx < mid) { /* lower warps read+accumulate */ }'],
+      ['p','\n  __syncthreads();'],
+      ['p','\n}'],
+    ],
+    active:{warps:Array(d.NUM_WARPS).fill(true).map((_,i)=>i<d.NUM_WARPS/2),mem:["smem","reg"]},
+    warpTasks:Array.from({length:d.NUM_WARPS},(_,w)=>w<d.NUM_WARPS/2?`接收 + 累加`:`写入 out_smem`),
+    metrics:[
+      {k:"reduce 轮数", v:Math.log2(d.NUM_WARPS)},
+      {k:"屏障次数", v:Math.log2(d.NUM_WARPS)*2},
+      {k:"最终幸存", v:"warp 0"},
+    ],
+  });
+
+  // ---------- Stage 10: write output ----------
+  steps.push({
+    stage:"写回输出",
+    title:"10. Warp 0 把最终结果写回 HBM",
+    desc:`只有 warp 0 写 <code>out[seq_idx, head_idx, :]</code>。每个 lane 按 <code>row_idx = lane / NUM_V_VECS_PER_ROW + i * NUM_ROWS_PER_ITER</code> 计算自己负责哪一行，且只有 <code>lane % NUM_V_VECS_PER_ROW == 0</code> 的线程实际写入（其他 lane 的 accs 已被 reduce 掉了）。<br><b>本 Block 任务完成 ✅</b>`,
+    code:[
+      ['c','// 行 329-339'],
+      ['k','if'],['p',' (warp_idx == 0) {'],
+      ['p','\n  scalar_t* out_ptr = out + seq_idx * num_heads * HEAD_SIZE + head_idx * HEAD_SIZE;'],
+      ['k','\n#pragma unroll\n'],
+      ['k','  for'],['p',' (int i = 0; i < NUM_ROWS_PER_THREAD; i++) {'],
+      ['k','\n    int'],['p',' row_idx = lane/NUM_V_VECS_PER_ROW + i*NUM_ROWS_PER_ITER;'],
+      ['k','\n    if'],['p',' (row_idx < HEAD_SIZE && lane % NUM_V_VECS_PER_ROW == 0)'],
+      ['p','\n      from_float(*(out_ptr + row_idx), accs[i]);   '],['c','// → HBM'],
+      ['p','\n  }'],
+      ['p','\n}'],
+    ],
+    active:{warps:[true].concat(Array(d.NUM_WARPS-1).fill(false)),mem:["hbm","reg"],writeOut:true},
+    warpTasks:[`写 out[seq=0, head=0, 0..${cfg.HEAD_SIZE})`].concat(Array(d.NUM_WARPS-1).fill("已完成")),
+    metrics:[
+      {k:"写入元素数", v:cfg.HEAD_SIZE},
+      {k:"实际写线程", v:cfg.HEAD_SIZE+" (一个一行)"},
+      {k:"输出地址", v:`out[0,0,:${cfg.HEAD_SIZE}]`},
+    ],
+  });
+
+  return steps;
+}
+
+// ==========================================================
+// 渲染
+// ==========================================================
+let currentExample = 0;
+let currentStep = 0;
+let steps = [];
+let cfg, d;
+let playInterval = null;
+
+function loadExample(idx){
+  currentExample = idx;
+  cfg = EXAMPLES[idx];
+  d = deriveCfg(cfg);
+  steps = buildSteps(cfg, d);
+  currentStep = 0;
+  renderConfig();
+  renderStepList();
+  buildMemGrids();
+  buildWarpGrid();
+  renderStep();
+}
+
+function renderConfig(){
+  const cp = document.getElementById('cfg-panel');
+  cp.innerHTML = [
+    ['HEAD_SIZE', cfg.HEAD_SIZE],
+    ['BLOCK_SIZE', cfg.BLOCK_SIZE],
+    ['NUM_THREADS', cfg.NUM_THREADS],
+    ['dtype', cfg.dtype],
+    ['context_len', cfg.context_len],
+    ['num_heads', cfg.num_heads],
+    ['num_seqs', cfg.num_seqs],
+  ].map(([k,v])=>`<div class="cfg-row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+
+  const dp = document.getElementById('derived-panel');
+  dp.innerHTML = [
+    ['QK_GROUP_SIZE', d.QK_GROUP_SIZE, 'WARP_SIZE/BLOCK_SIZE'],
+    ['NUM_QK_GROUPS', d.NUM_QK_GROUPS, 'NUM_THREADS/QK_GROUP_SIZE'],
+    ['NUM_TOKENS_PER_QK_GROUP', d.NUM_TOKENS_PER_QK_GROUP, '(BLOCK+WARP-1)/WARP'],
+    ['NUM_WARPS', d.NUM_WARPS, 'NUM_THREADS/32'],
+    ['VEC_SIZE', d.VEC_SIZE, 'max(16/(QK*sizeof),1)'],
+    ['NUM_HEAD_VECS_PER_THREAD', d.NUM_HEAD_VECS_PER_THREAD, 'HEAD/QK/VEC'],
+    ['x', d.x, '16/sizeof'],
+    ['num_blocks', d.num_blocks, 'ceil(ctx/BLOCK)'],
+    ['V_VEC_SIZE', d.V_VEC_SIZE, 'min(16/sizeof,BLOCK)'],
+    ['NUM_V_VECS_PER_ROW', d.NUM_V_VECS_PER_ROW, 'BLOCK/V_VEC'],
+    ['NUM_ROWS_PER_ITER', d.NUM_ROWS_PER_ITER, 'WARP/V_VECS_ROW'],
+    ['NUM_ROWS_PER_THREAD', d.NUM_ROWS_PER_THREAD, 'ceil(HEAD/ROWS_ITER)'],
+  ].map(([k,v,t])=>`<div class="cfg-row" title="${t}"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+}
+
+function renderStepList(){
+  document.getElementById('total-steps').textContent = steps.length;
+  document.getElementById('step-list').innerHTML = steps.map((s,i)=>
+    `<li data-i="${i}"><span class="num">${i+1}</span>${s.title}</li>`
+  ).join('');
+  document.querySelectorAll('#step-list li').forEach(li=>{
+    li.onclick = () => { currentStep = parseInt(li.dataset.i); renderStep(); };
+  });
+}
+
+function buildMemGrids(){
+  // HBM grid: show 8 cells per concept
+  const hbmCells = [];
+  hbmCells.push(...Array.from({length:cfg.HEAD_SIZE/8},(_,i)=>`<div class="cell" data-id="hbm-q-${i}">Q${i}</div>`));
+  hbmCells.push(...Array.from({length:d.num_blocks},(_,i)=>`<div class="cell" data-id="hbm-kv-${i}">KV${i}</div>`));
+  document.getElementById('hbm-grid').innerHTML = hbmCells.join('');
+
+  document.getElementById('l2-grid').innerHTML = Array.from({length:Math.min(d.num_blocks,16)},(_,i)=>
+    `<div class="cell" data-id="l2-${i}">B${i}</div>`).join('');
+
+  document.getElementById('smem-q').innerHTML = Array.from({length:cfg.HEAD_SIZE/8},(_,i)=>
+    `<div class="cell" data-id="smem-q-${i}">Q${i}</div>`).join('');
+
+  document.getElementById('smem-logits').innerHTML = Array.from({length:cfg.context_len},(_,i)=>
+    `<div class="cell" data-id="smem-l-${i}">${i}</div>`).join('');
+}
+
+function buildWarpGrid(){
+  const wg = document.getElementById('warp-grid');
+  wg.innerHTML = Array.from({length:d.NUM_WARPS},(_,w)=>{
+    const numGroupsInWarp = 32/d.QK_GROUP_SIZE;
+    const threads = Array.from({length:32},(_,t)=>{
+      const groupId = Math.floor(t / d.QK_GROUP_SIZE) % 4;
+      return `<div class="thread g${groupId}" data-w="${w}" data-t="${t}" title="warp ${w} lane ${t}">${t}</div>`;
+    }).join('');
+    return `<div class="warp-card w${w%4}" data-w="${w}">
+      <div class="warp-title">Warp ${w} <span style="font-size:9px;color:var(--mute)">(32 lanes / ${numGroupsInWarp} 组)</span></div>
+      <div class="warp-task" id="warp-task-${w}">—</div>
+      <div class="thread-grid">${threads}</div>
+      <div class="warp-data" id="warp-data-${w}"></div>
+    </div>`;
+  }).join('');
+}
+
+function renderStep(){
+  const s = steps[currentStep];
+  if(!s) return;
+
+  // Reset visuals
+  document.querySelectorAll('.cell').forEach(c=>c.className='cell');
+  document.querySelectorAll('.mem-panel').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.warp-card').forEach(c=>{c.classList.remove('active');c.classList.add('idle');});
+
+  // Activate memory layers
+  (s.active.mem||[]).forEach(m=>{
+    const p = document.getElementById('mem-'+m);
+    if(p) p.classList.add('active');
+  });
+
+  // Highlight HBM Q cells if loading Q
+  if(s.active.hbmQ){
+    document.querySelectorAll('[data-id^="hbm-q-"]').forEach(c=>c.classList.add('read'));
+  }
+  if(s.active.smemQ){
+    document.querySelectorAll('[data-id^="smem-q-"]').forEach(c=>c.classList.add('staged-q'));
+  }
+  if(s.active.kvBlock !== undefined){
+    const kv = document.querySelector(`[data-id="hbm-kv-${s.active.kvBlock}"]`);
+    if(kv) kv.classList.add('read');
+    const l2 = document.querySelector(`[data-id="l2-${s.active.kvBlock}"]`);
+    if(l2) l2.classList.add('cached');
+  }
+  if(s.active.smemLogits){
+    s.active.smemLogits.forEach(t=>{
+      const c = document.querySelector(`[data-id="smem-l-${t}"]`);
+      if(c) c.classList.add('staged-l');
+    });
+  }
+  if(s.active.writeOut){
+    document.querySelectorAll('[data-id^="hbm-q-"]').forEach(c=>c.classList.add('write'));
+  }
+
+  // Activate warps
+  (s.active.warps||[]).forEach((on,i)=>{
+    const card = document.querySelector(`.warp-card[data-w="${i}"]`);
+    if(card){
+      if(on){card.classList.add('active');card.classList.remove('idle');}
+    }
+  });
+  // Warp tasks
+  (s.warpTasks||[]).forEach((task,i)=>{
+    const e = document.getElementById('warp-task-'+i);
+    if(e) e.textContent = task;
+  });
+
+  // Update right panel
+  document.getElementById('explain').innerHTML = `<span class="label">${s.stage}</span><b>${s.title}</b><br><br>${s.desc}`;
+
+  // Code highlighting
+  const codeHtml = (s.code||[]).map(([cls,txt])=>`<span class="${cls}">${escapeHtml(txt||'')}</span>`).join('');
+  document.getElementById('code-block').innerHTML = codeHtml;
+
+  // Metrics
+  document.getElementById('metrics').innerHTML = (s.metrics||[]).map(m=>
+    `<div class="metric"><div class="v">${m.v}</div><div class="k">${m.k}</div></div>`
+  ).join('');
+
+  // Iter info
+  document.getElementById('iter-info').textContent = s.iter || '—';
+  document.getElementById('block-info').textContent = `Block(head_idx=0, seq_idx=0) · grid=(${cfg.num_heads},${cfg.num_seqs})`;
+
+  // Step list highlight
+  document.querySelectorAll('#step-list li').forEach((li,i)=>{
+    li.classList.toggle('active', i===currentStep);
+    li.classList.toggle('done', i<currentStep);
+  });
+
+  // Progress
+  const prog = ((currentStep+1)/steps.length)*100;
+  document.getElementById('progress-bar').style.width = prog+'%';
+  document.getElementById('step-pos').textContent = `${currentStep+1}/${steps.length}`;
+
+  // Buttons
+  document.getElementById('btn-prev').disabled = currentStep===0;
+  document.getElementById('btn-next').disabled = currentStep===steps.length-1;
+}
+
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+// Init
+const sel = document.getElementById('example-select');
+EXAMPLES.forEach((e,i)=>{
+  const o = document.createElement('option');
+  o.value = i; o.textContent = e.name;
+  sel.appendChild(o);
+});
+sel.onchange = (e) => loadExample(parseInt(e.target.value));
+
+document.getElementById('btn-prev').onclick = () => { if(currentStep>0){currentStep--;renderStep();} };
+document.getElementById('btn-next').onclick = () => { if(currentStep<steps.length-1){currentStep++;renderStep();} };
+document.getElementById('btn-reset').onclick = () => { currentStep=0;renderStep(); };
+document.getElementById('btn-play').onclick = () => {
+  const btn = document.getElementById('btn-play');
+  if(playInterval){clearInterval(playInterval);playInterval=null;btn.textContent="▶ 自动播放";return;}
+  btn.textContent="⏸ 暂停";
+  playInterval = setInterval(()=>{
+    if(currentStep<steps.length-1){currentStep++;renderStep();}
+    else{clearInterval(playInterval);playInterval=null;btn.textContent="▶ 自动播放";}
+  }, 1800);
+};
+
+// Keyboard
+document.addEventListener('keydown', e => {
+  if(e.key==='ArrowLeft') document.getElementById('btn-prev').click();
+  if(e.key==='ArrowRight') document.getElementById('btn-next').click();
+});
+
+loadExample(0);
+</script>
+</body>
+</html>

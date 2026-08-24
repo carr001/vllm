@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Q Load 详解 · attention_kernels.cu L125-133</title>
+<style>
+  :root {
+    --bg: #0f1419; --bg-2: #1a1f2e; --bg-3: #252b3d;
+    --border: #2d3548; --text: #e6e9f0; --text-dim: #8b95a8;
+    --accent: #5b8def; --accent-2: #7ce0c2;
+    --warn: #f0b66c; --danger: #ff6b6b; --code-bg: #0a0d14;
+    --active: #5b8def; --idle: #3a3f4d; --highlight: #ff9d5b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text);
+    line-height: 1.7; padding: 24px 32px;
+    max-width: 1280px; margin: 0 auto;
+  }
+  h1 {
+    font-size: 24px; color: var(--accent-2); margin-bottom: 6px;
+    border-bottom: 2px solid var(--border); padding-bottom: 12px;
+  }
+  .subtitle { color: var(--text-dim); font-size: 14px; margin-bottom: 24px; }
+  h2 {
+    font-size: 20px; color: var(--accent); margin: 32px 0 14px;
+    padding-left: 12px; border-left: 4px solid var(--accent);
+  }
+  h3 { font-size: 16px; margin: 20px 0 10px; color: var(--accent-2); }
+  h4 { font-size: 14px; margin: 14px 0 8px; color: var(--warn); }
+  p { margin-bottom: 12px; }
+  ul, ol { margin-left: 24px; margin-bottom: 12px; }
+  li { margin-bottom: 4px; }
+  code {
+    background: var(--code-bg); padding: 2px 7px; border-radius: 3px;
+    font-size: 13px; color: var(--accent-2);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  pre {
+    background: var(--code-bg); padding: 14px 18px; border-radius: 6px;
+    overflow-x: auto; margin: 12px 0; border: 1px solid var(--border);
+    font-size: 13px; line-height: 1.6;
+  }
+  pre code { background: none; padding: 0; color: var(--text); }
+  .config-card {
+    background: var(--bg-2); border-left: 4px solid var(--accent);
+    padding: 16px 20px; border-radius: 6px; margin: 16px 0;
+  }
+  .config-card .row {
+    display: flex; justify-content: space-between; padding: 4px 0;
+    border-bottom: 1px dashed var(--border); font-size: 13.5px;
+  }
+  .config-card .row:last-child { border-bottom: none; }
+  .config-card .key { color: var(--text-dim); }
+  .config-card .val { color: var(--accent-2); font-family: ui-monospace, monospace; }
+  .why {
+    background: rgba(91,141,239,0.08); border-left: 3px solid var(--accent);
+    padding: 12px 16px; border-radius: 4px; margin: 12px 0; font-size: 14px;
+  }
+  .why strong { color: var(--accent); }
+  .warning {
+    background: rgba(240,182,108,0.08); border-left: 3px solid var(--warn);
+    padding: 12px 16px; border-radius: 4px; margin: 12px 0; font-size: 14px;
+  }
+  .warning strong { color: var(--warn); }
+  .danger {
+    background: rgba(255,107,107,0.08); border-left: 3px solid var(--danger);
+    padding: 12px 16px; border-radius: 4px; margin: 12px 0; font-size: 14px;
+  }
+  .danger strong { color: var(--danger); }
+  table {
+    width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px;
+  }
+  th, td {
+    border: 1px solid var(--border); padding: 8px 12px; text-align: left;
+  }
+  th { background: var(--bg-2); color: var(--accent-2); }
+  td code { font-size: 12.5px; }
+  .step {
+    display: inline-block; width: 28px; height: 28px; border-radius: 50%;
+    background: var(--accent); color: #fff; text-align: center;
+    line-height: 28px; font-weight: 700; margin-right: 8px; font-size: 14px;
+  }
+
+  /* Warp 32 thread visualization */
+  .warp-grid {
+    display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px;
+    margin: 12px 0; max-width: 800px;
+  }
+  .lane-cell {
+    aspect-ratio: 1.4;
+    background: var(--idle); border: 1px solid var(--border);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    border-radius: 3px; font-size: 9px; color: var(--text-dim);
+    padding: 2px;
+  }
+  .lane-cell.active { background: var(--active); color: #fff; border-color: var(--accent-2); }
+  .lane-cell.highlight { background: var(--highlight); color: #000; }
+  .lane-cell .lane-num { font-weight: 700; font-size: 10px; }
+  .lane-cell .lane-info { font-size: 8px; opacity: 0.85; }
+
+  .legend {
+    display: flex; gap: 16px; margin: 8px 0; font-size: 12px; color: var(--text-dim);
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .legend-box {
+    width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--border);
+  }
+
+  /* Warp section */
+  .warp-section {
+    background: var(--bg-2); border-radius: 6px; padding: 14px 18px;
+    margin: 14px 0; border: 1px solid var(--border);
+  }
+  .warp-section.active-warp { border-color: var(--accent-2); }
+  .warp-section.idle-warp { opacity: 0.55; }
+  .warp-title {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px;
+  }
+  .warp-title .name { font-weight: 600; color: var(--accent-2); font-size: 15px; }
+  .warp-title .badge {
+    padding: 2px 10px; border-radius: 10px; font-size: 11px; font-weight: 600;
+  }
+  .badge-active { background: var(--accent-2); color: #000; }
+  .badge-idle { background: var(--idle); color: var(--text-dim); }
+
+  /* SMEM layout */
+  .smem-layout {
+    background: var(--code-bg); padding: 16px; border-radius: 6px;
+    margin: 14px 0; border: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .smem-row {
+    display: flex; align-items: center; gap: 4px; margin-bottom: 5px;
+    font-family: ui-monospace, monospace; font-size: 11.5px;
+  }
+  .smem-label {
+    width: 90px; color: var(--text-dim); flex-shrink: 0; text-align: right;
+  }
+  .smem-cells {
+    display: flex; gap: 2px; flex-wrap: nowrap;
+  }
+  .smem-cell {
+    min-width: 44px; padding: 4px 6px; text-align: center;
+    background: var(--bg-3); border-radius: 3px;
+    border: 1px solid var(--border);
+    font-size: 10.5px; color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .smem-cell.even { background: rgba(91,141,239,0.25); color: var(--accent-2); }
+  .smem-cell.odd { background: rgba(124,224,194,0.20); color: var(--accent-2); }
+
+  /* Q layout in DRAM */
+  .q-layout {
+    background: var(--code-bg); padding: 14px; border-radius: 6px;
+    border: 1px solid var(--border); font-family: ui-monospace, monospace;
+    font-size: 11.5px; overflow-x: auto;
+    margin: 12px 0;
+  }
+  .q-segments {
+    display: grid; grid-template-columns: repeat(32, 1fr); gap: 2px;
+    margin-top: 8px;
+  }
+  .q-seg {
+    text-align: center; padding: 6px 2px; border-radius: 2px;
+    font-size: 9.5px;
+  }
+  .q-seg.t0 { background: rgba(91,141,239,0.5); color: #fff; }
+  .q-seg.t1 { background: rgba(124,224,194,0.5); color: #000; }
+
+  details {
+    background: var(--bg-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 12px 16px; margin: 12px 0;
+  }
+  summary {
+    cursor: pointer; font-weight: 600; color: var(--accent-2); font-size: 14px;
+  }
+  details[open] summary { margin-bottom: 12px; }
+
+  blockquote {
+    border-left: 3px solid var(--accent-2); padding: 10px 18px;
+    background: rgba(124,224,194,0.06); margin: 12px 0;
+    border-radius: 4px;
+  }
+  .formula {
+    background: rgba(91,141,239,0.08); padding: 10px 16px; border-radius: 4px;
+    border: 1px dashed var(--accent); margin: 10px 0;
+    font-family: ui-monospace, monospace; font-size: 13px;
+  }
+  .small-note {
+    color: var(--text-dim); font-size: 12px; font-style: italic;
+  }
+  .arrow {
+    color: var(--accent); font-weight: 700;
+  }
+</style>
+</head>
+<body>
+
+<h1>🔍 Q Load 阶段详解</h1>
+<div class="subtitle">
+  <code>attention_kernels.cu</code> Line 125-133 · 配置 <code>HEAD_SIZE=128, BLOCK_SIZE=16, NUM_THREADS=128, fp16</code>
+</div>
+
+<!-- ============ 0. 原代码 ============ -->
+<h2>📜 原代码（L125-133）</h2>
+<pre><code>// L125 — 定位到第 seq_idx 个序列、第 head_idx 个头的 Query 起始地址
+const scalar_t* q_ptr = q + seq_idx * q_stride + head_idx * HEAD_SIZE;
+
+// L126 — 在 SMEM 上声明 Q 缓存
+__shared__ Q_vec q_vecs[QK_GROUP_SIZE][NUM_HEAD_VECS_PER_THREAD];
+
+// L127-131 — 把 Q 从 global memory 搬到 SMEM
+#pragma unroll
+for (int i = qk_group_idx; i &lt; NUM_HEAD_VECS_PER_THREAD; i += NUM_QK_GROUPS) {
+  const int vec_idx = qk_group_offset + i * QK_GROUP_SIZE;
+  q_vecs[qk_group_offset][i] = *reinterpret_cast&lt;const Q_vec*&gt;(q_ptr + vec_idx * VEC_SIZE);
+}
+
+// L132 — 同步 block 内所有线程，确保 Q 都加载完
+__syncthreads();</code></pre>
+
+<!-- ============ 1. 把所有常量算一遍 ============ -->
+<h2>🧮 第一步：把所有 constexpr 在这个具体配置下算清楚</h2>
+
+<div class="config-card">
+  <div class="row"><span class="key">HEAD_SIZE</span><span class="val">128</span></div>
+  <div class="row"><span class="key">BLOCK_SIZE</span><span class="val">16</span></div>
+  <div class="row"><span class="key">NUM_THREADS</span><span class="val">128</span></div>
+  <div class="row"><span class="key">scalar_t</span><span class="val">half (fp16, 2 byte)</span></div>
+  <div class="row"><span class="key">WARP_SIZE</span><span class="val">32</span></div>
+  <div class="row"><span class="key">NUM_WARPS = NUM_THREADS / 32</span><span class="val">4</span></div>
+</div>
+
+<h3>派生常量（L88-116）</h3>
+
+<table>
+  <tr><th>常量</th><th>定义</th><th>数值</th><th>含义</th></tr>
+  <tr>
+    <td><code>QK_GROUP_SIZE</code></td>
+    <td><code>MAX(WARP_SIZE / BLOCK_SIZE, 1)</code></td>
+    <td><strong>2</strong></td>
+    <td>2 个线程组成一个 QK Group，联合处理 1 个 token</td>
+  </tr>
+  <tr>
+    <td><code>NUM_QK_GROUPS</code></td>
+    <td><code>NUM_THREADS / QK_GROUP_SIZE</code></td>
+    <td><strong>64</strong></td>
+    <td>整个 block 共 64 个 QK Group</td>
+  </tr>
+  <tr>
+    <td><code>VEC_SIZE</code></td>
+    <td><code>MAX(16 / (QK_GROUP_SIZE × sizeof(half)), 1)</code> = <code>16/(2×2)</code></td>
+    <td><strong>4</strong></td>
+    <td>每线程 1 次取 4 个 fp16 = <strong>8 字节</strong></td>
+  </tr>
+  <tr>
+    <td><code>NUM_HEAD_ELEMS_PER_THREAD</code></td>
+    <td><code>HEAD_SIZE / QK_GROUP_SIZE = 128/2</code></td>
+    <td><strong>64</strong></td>
+    <td>group 内 1 个线程总共负责 64 个 fp16</td>
+  </tr>
+  <tr>
+    <td><code>NUM_HEAD_VECS_PER_THREAD</code></td>
+    <td><code>NUM_HEAD_ELEMS_PER_THREAD / VEC_SIZE = 64/4</code></td>
+    <td><strong>16</strong></td>
+    <td>group 内 1 个线程负责 16 个向量（每向量 4 fp16）</td>
+  </tr>
+</table>
+
+<div class="why">
+  <strong>VEC_SIZE = 4 的来历：</strong>这一段每个线程一次想 load 8 字节（注意：不是 16 字节！因为这里 QK_GROUP_SIZE=2 且每 group 联合凑 16 字节）。但不影响主旨——一个 QK group 的 2 个线程加起来就是 <code>2 × 8 = 16 字节 = 1 次 LDG.E.128</code> 等价的总带宽，让组内访问对齐。
+</div>
+
+<div class="warning">
+  <strong>注意 VEC_SIZE 的精确含义：</strong>公式分母 <code>QK_GROUP_SIZE × sizeof(half) = 4</code>，所以 <code>VEC_SIZE = 16/4 = 4</code>。每个线程的 8 字节 load 对应 SASS 里的 <code>LDG.E.64</code>（64 bit），不是 LDG.E.128。Group 内 2 个线程加起来才凑成 16 字节。这点和我之前在通用文档里写的 "每线程 16 字节" 略有出入——本配置下是 8 字节/线程。
+</div>
+
+<h3>每线程的索引（L93-116）</h3>
+<pre><code>thread_idx       = 0..127
+warp_idx         = thread_idx / 32           // 0,1,2,3
+lane             = thread_idx % 32           // 0..31
+
+qk_group_idx     = thread_idx / 2            // 0..63  — 我属于哪个 QK Group
+qk_group_offset  = thread_idx % 2            // 0 或 1  — 我是这个 group 里的第 0 还是第 1 个</code></pre>
+
+<!-- ============ 2. 展开 #pragma unroll ============ -->
+<h2>📖 第二步：把 <code>#pragma unroll</code> 展开</h2>
+
+<p>原循环：</p>
+<pre><code>for (int i = qk_group_idx; i &lt; NUM_HEAD_VECS_PER_THREAD; i += NUM_QK_GROUPS) {
+  const int vec_idx = qk_group_offset + i * QK_GROUP_SIZE;
+  q_vecs[qk_group_offset][i] = *reinterpret_cast&lt;const Q_vec*&gt;(q_ptr + vec_idx * VEC_SIZE);
+}</code></pre>
+
+<p>代入数值：</p>
+<pre><code>for (int i = qk_group_idx; i &lt; 16; i += 64)</code></pre>
+
+<div class="danger">
+  <strong>⚠️ 关键观察：步长 64 &gt; 上界 16</strong><br>
+  循环最多只会跑 <strong>0 次或 1 次</strong>！
+  <ul style="margin-top:8px">
+    <li>如果 <code>qk_group_idx &lt; 16</code>（即 <code>thread_idx &lt; 32</code>）<span class="arrow">→</span> 跑 1 次：<code>i = qk_group_idx</code></li>
+    <li>如果 <code>qk_group_idx ≥ 16</code>（即 <code>thread_idx ≥ 32</code>）<span class="arrow">→</span> 一次都不跑！</li>
+  </ul>
+</div>
+
+<h3>所以 unroll 后等价于：</h3>
+<pre><code>// 等价代码：
+if (qk_group_idx &lt; 16) {                          // == thread_idx &lt; 32
+  int i = qk_group_idx;                            // i ∈ [0, 16)
+  int vec_idx = qk_group_offset + i * 2;           // qk_group_offset ∈ {0, 1}, i ∈ [0,16)
+  q_vecs[qk_group_offset][i] =
+       *(const Q_vec*)(q_ptr + vec_idx * 4);       // 一次 load 4 个 fp16 = 8 byte
+}
+// thread_idx ∈ [32, 128) 的 96 个线程在这一段什么都不做</code></pre>
+
+<div class="why">
+  <strong>每个活跃线程只执行 1 次 load！</strong>整个加载阶段：
+  <ul style="margin-top:6px">
+    <li><strong>32 个线程</strong>（warp 0）参与加载</li>
+    <li><strong>96 个线程</strong>（warp 1, 2, 3）<strong>完全空转</strong>，等 <code>__syncthreads()</code></li>
+    <li>每个活跃线程发 1 条 load 指令，搬 4 个 fp16 = 8 字节</li>
+    <li>总量：<code>32 × 8 = 256 字节 = 128 个 fp16</code> = 1 个 head 完整的 Q ✓</li>
+  </ul>
+</div>
+
+<!-- ============ 3. Warp 中哪些线程活跃 ============ -->
+<h2>🎯 第三步：每个 QK Group 占用 warp 里的哪些线程？</h2>
+
+<p><strong>Warp 0（lane 0..31, thread_idx 0..31）</strong> — 全部活跃，组成 16 个 QK Group：</p>
+
+<div class="warp-grid" id="warp0Grid"></div>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-box" style="background:var(--active)"></div>活跃线程 (执行 1 次 load)</div>
+  <div class="legend-item"><div class="legend-box" style="background:var(--idle)"></div>空闲线程</div>
+</div>
+
+<h3>Warp 0 内的 QK Group 分配</h3>
+
+<table>
+  <tr><th>QK Group</th><th>thread_idx</th><th>lane</th><th>i (= qk_group_idx)</th><th>vec_idx (= offset + i×2)</th><th>取的 fp16 索引</th></tr>
+  <tr><td>Group 0</td><td>0, 1</td><td>0, 1</td><td>0</td><td>0, 1</td><td>[0..3], [4..7]</td></tr>
+  <tr><td>Group 1</td><td>2, 3</td><td>2, 3</td><td>1</td><td>2, 3</td><td>[8..11], [12..15]</td></tr>
+  <tr><td>Group 2</td><td>4, 5</td><td>4, 5</td><td>2</td><td>4, 5</td><td>[16..19], [20..23]</td></tr>
+  <tr><td>...</td><td>...</td><td>...</td><td>...</td><td>...</td><td>...</td></tr>
+  <tr><td>Group 15</td><td>30, 31</td><td>30, 31</td><td>15</td><td>30, 31</td><td>[120..123], [124..127]</td></tr>
+</table>
+
+<div class="why">
+  <strong>规律：</strong>QK Group <code>g</code> 占用 lane <code>2g</code> 和 <code>2g+1</code>，总共负责 Q 的 <code>[g*8 .. g*8+7]</code> 这 8 个 fp16。所有 16 个 group 拼起来正好覆盖 0..127 的整个 head。
+</div>
+
+<h3>Warp 1, 2, 3 — 全部空闲</h3>
+<div class="warp-section idle-warp">
+  <div class="warp-title">
+    <span class="name">Warp 1, 2, 3 (thread_idx 32..127, qk_group_idx 16..63)</span>
+    <span class="badge badge-idle">IDLE — 0 次 load</span>
+  </div>
+  <p style="font-size:13px;color:var(--text-dim);margin:0">
+    它们的 <code>qk_group_idx ≥ 16</code>，<code>i = qk_group_idx</code> 直接超出循环上界 <code>16</code>，循环体 0 次执行。
+  </p>
+</div>
+
+<!-- ============ 4. SMEM 内容 ============ -->
+<h2>💾 第四步：SMEM 中 <code>q_vecs</code> 的最终内容</h2>
+
+<h3>SMEM 声明</h3>
+<pre><code>__shared__ Q_vec q_vecs[QK_GROUP_SIZE][NUM_HEAD_VECS_PER_THREAD];
+//          q_vecs[2][16]  — 共 32 个 Q_vec
+//          每个 Q_vec = 4 fp16 = 8 字节
+//          总大小 = 32 × 8 = 256 字节</code></pre>
+
+<h3>填充规律</h3>
+<p>每个活跃线程执行：</p>
+<div class="formula">
+  q_vecs[<strong>qk_group_offset</strong>][<strong>i</strong>] = Q[<strong>vec_idx</strong>]
+  <br>其中 vec_idx = qk_group_offset + i × 2
+</div>
+
+<h3>具体填充表（罗列所有 32 个槽位）</h3>
+
+<details open>
+<summary>展开看 32 个 SMEM 槽位的填充明细</summary>
+<table>
+  <tr><th>SMEM 位置</th><th>谁填的</th><th>vec_idx</th><th>来源 Q[fp16 索引]</th></tr>
+  <tr><td><code>q_vecs[0][0]</code></td><td>thread 0</td><td>0</td><td>Q[0..3]</td></tr>
+  <tr><td><code>q_vecs[1][0]</code></td><td>thread 1</td><td>1</td><td>Q[4..7]</td></tr>
+  <tr><td><code>q_vecs[0][1]</code></td><td>thread 2</td><td>2</td><td>Q[8..11]</td></tr>
+  <tr><td><code>q_vecs[1][1]</code></td><td>thread 3</td><td>3</td><td>Q[12..15]</td></tr>
+  <tr><td><code>q_vecs[0][2]</code></td><td>thread 4</td><td>4</td><td>Q[16..19]</td></tr>
+  <tr><td><code>q_vecs[1][2]</code></td><td>thread 5</td><td>5</td><td>Q[20..23]</td></tr>
+  <tr><td>...</td><td>...</td><td>...</td><td>...</td></tr>
+  <tr><td><code>q_vecs[0][15]</code></td><td>thread 30</td><td>30</td><td>Q[120..123]</td></tr>
+  <tr><td><code>q_vecs[1][15]</code></td><td>thread 31</td><td>31</td><td>Q[124..127]</td></tr>
+</table>
+</details>
+
+<h3>SMEM 内容可视化（按 [offset][i] 索引）</h3>
+
+<div class="smem-layout">
+  <div class="smem-row">
+    <span class="smem-label"><code>q_vecs[0][·]</code></span>
+    <div class="smem-cells" id="row0"></div>
+  </div>
+  <div class="smem-row">
+    <span class="smem-label"><code>q_vecs[1][·]</code></span>
+    <div class="smem-cells" id="row1"></div>
+  </div>
+</div>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-box" style="background:rgba(91,141,239,0.25)"></div>q_vecs[0][·] — 由 group 内 offset=0 线程加载</div>
+  <div class="legend-item"><div class="legend-box" style="background:rgba(124,224,194,0.20)"></div>q_vecs[1][·] — 由 group 内 offset=1 线程加载</div>
+</div>
+
+<h3>对应原始 Q 在 DRAM 里的样子（128 个 fp16）</h3>
+
+<div class="q-layout">
+  <div>Q in global memory: 128 fp16 (256 byte)</div>
+  <div class="q-segments" id="qSegments"></div>
+  <div style="margin-top:8px;color:var(--text-dim);font-size:11px">
+    每个小格 = 4 个 fp16 = 1 个 Q_vec (8 byte)<br>
+    上排数字 = vec_idx，下排数字 = thread_idx (谁负责加载它)
+  </div>
+</div>
+
+<div class="why">
+  <strong>关键：</strong> <code>q_vecs</code> 的 <code>[offset]</code> 维度对应 group 内的两个线程，<code>[i]</code> 维度对应 vec 在 head 上的"段索引"。后面 Stage 4 算 QK 时，同一 group 内 offset=0 和 offset=1 的两个线程会分别拿到 q_vecs[0][i] 和 q_vecs[1][i]，与对应的 K 段做点积。
+</div>
+
+<!-- ============ 5. 为什么这么写 ============ -->
+<h2>💡 第五步：作者为什么这么写？</h2>
+
+<h3>设计 1：为什么用 <code>extern __shared__</code>... 不，这里是 <code>__shared__ Q_vec q_vecs[2][16]</code>，编译期定大小</h3>
+
+<div class="why">
+  <strong>因为 Q 大小由 <code>HEAD_SIZE</code>（编译期常量）决定</strong>，所以可以静态声明。logits 是动态的（依赖 context_len），才用 extern。
+</div>
+
+<h3>设计 2：为什么放 SMEM 而不是寄存器？</h3>
+
+<div class="why">
+  <strong>Q 要被反复使用</strong>：后面 Stage 4 的循环对每个 K block 都要用一次 Q 来算 QK 点积。
+  <ul style="margin-top:6px">
+    <li><strong>放寄存器</strong>：每线程要存自己负责的 64 个 fp16 = 128 字节，吃寄存器太多，导致 occupancy 下降。</li>
+    <li><strong>放 SMEM</strong>：整个 block 共享一份 256 字节，所有线程都能随时读，寄存器压力小。</li>
+  </ul>
+</div>
+
+<h3>设计 3：为什么 SMEM 是 <code>[QK_GROUP_SIZE][NUM_HEAD_VECS_PER_THREAD]</code>，而不是 <code>[NUM_HEAD_VECS_PER_THREAD][QK_GROUP_SIZE]</code>？</h3>
+
+<div class="why">
+  <strong>避免 bank conflict + 后续读取效率。</strong>
+  <ul style="margin-top:6px">
+    <li>SMEM 分成 32 个 bank，每 bank 4 字节。同一 warp 内多个线程访问同一 bank（不同地址）会串行化。</li>
+    <li>用 <code>[qk_group_offset]</code> 作第一维，意味着同一 group 内 offset=0 和 offset=1 的两个线程拿 <strong>不同行</strong>，地址间隔大、不冲突。</li>
+    <li>且后续 <code>Qk_dot::dot(q_vecs[qk_group_offset], k_vecs)</code> 调用直接传一整行进去，访问模式简洁。</li>
+  </ul>
+</div>
+
+<h3>设计 4：为什么循环 <code>i += NUM_QK_GROUPS</code>（=64）这么大？</h3>
+
+<div class="why">
+  这是<strong>通用模板代码</strong>。在 BLOCK_SIZE=16, head=128 这个配置下确实有点"杀鸡用牛刀"——所有需要的 16 个 vec_idx 都被 thread 0..31 一次性消化了。
+  <br><br>
+  但若换成 <strong>BLOCK_SIZE=8, head=128</strong>：
+  <ul style="margin-top:6px">
+    <li><code>QK_GROUP_SIZE = MAX(32/8, 1) = 4</code></li>
+    <li><code>NUM_QK_GROUPS = 128/4 = 32</code></li>
+    <li><code>NUM_HEAD_VECS_PER_THREAD = (128/4)/4 = 8</code></li>
+    <li>此时 <code>i &lt; 8, i += 32</code>，仍然只跑 1 轮，但活跃 thread 范围变化了。</li>
+  </ul>
+  这套循环写法把"所有可能配置"都涵盖了，<code>#pragma unroll</code> 在编译期帮你简化掉无用迭代，运行时零开销。
+</div>
+
+<h3>设计 5：为什么 <code>__syncthreads()</code> 不能省？</h3>
+
+<div class="warning">
+  <strong>跨 warp 同步必须屏障。</strong>warp 0 加载完 SMEM 后，warp 1/2/3 后续的 Stage 4 会读取 <code>q_vecs</code>。如果不 sync，warp 1/2/3 可能在 warp 0 还没写完时就开始读，读到旧值/未初始化值。
+  <br><br>
+  注释 <code>TODO(naed90): possible speedup if this is replaced with a memory wall right before we use q_vecs</code> 暗示：理论上可以延迟到真正用 q_vecs 之前才同步，但作者没做（怕复杂化）。
+</div>
+
+<h3>设计 6：为什么不直接 1 个线程加载 1 个 fp16 这么"细"？</h3>
+
+<div class="danger">
+  <strong>违反"每线程 ≥ 4 字节" Coalescing 原则。</strong>
+  <ul style="margin-top:6px">
+    <li>fp16 = 2 字节。如果每线程只取 2 字节，硬件指令会用 <code>LDG.E.U16</code>，访存粒度太细，浪费带宽。</li>
+    <li>每线程取 8 字节（4 个 fp16），用 <code>LDG.E.64</code>，warp 32 线程合在一起 = 256 字节 = 2 个 cache line，1 次合并访问全部搞定。</li>
+    <li>这就是 <code>VEC_SIZE</code> 公式 <code>MAX(16 / (QK_GROUP_SIZE × sizeof), 1)</code> 的精髓——保证 <strong>group 内 N 个线程合起来正好凑满 16 字节</strong>，最大化访存效率。</li>
+  </ul>
+</div>
+
+<!-- ============ 6. 总结 ============ -->
+<h2>📌 总结</h2>
+
+<blockquote>
+<strong>这 9 行代码做了 1 件事：</strong>把当前 (seq, head) 对应的 1 个 head 的 Query（128 个 fp16）从 global memory 搬到 SMEM 的 <code>q_vecs[2][16]</code> 里。<br><br>
+
+<strong>具体执行：</strong>
+<ul>
+  <li><strong>warp 0 的 32 个线程</strong>每人执行 1 条 8 字节 load，合作把 256 字节 Q 加载完</li>
+  <li><strong>warp 1/2/3 的 96 个线程</strong>整段时间什么都不干，等屏障</li>
+  <li>SMEM 里 <code>q_vecs[0][·]</code> 存偶数 vec（来自 thread 0,2,4...），<code>q_vecs[1][·]</code> 存奇数 vec（来自 thread 1,3,5...）</li>
+  <li>排布巧妙地匹配后续 Stage 4 中 group 内 2 个线程对 K 做点积时的访问模式</li>
+</ul>
+
+<strong>核心思想：</strong>用最少的寄存器、最连续的内存访问、最小化的 bank conflict，把 Q 一次性"种"到 SMEM 里供后续阶段反复使用。
+</blockquote>
+
+<div class="small-note">
+  📚 配套文档：<code>attention-kernels-walkthrough.md</code> / <code>.html</code><br>
+  📂 源代码：<code>vllm-carr/csrc/attention/attention_kernels.cu:125-133</code>
+</div>
+
+<script>
+  // Render warp 0 (32 lanes), all active
+  const w0 = document.getElementById('warp0Grid');
+  for (let lane = 0; lane < 32; lane++) {
+    const cell = document.createElement('div');
+    cell.className = 'lane-cell active';
+    const groupIdx = Math.floor(lane / 2);
+    const offset = lane % 2;
+    cell.innerHTML = `
+      <div class="lane-num">L${lane}</div>
+      <div class="lane-info">G${groupIdx}.${offset}</div>
+      <div class="lane-info">vec${groupIdx*2+offset}</div>
+    `;
+    w0.appendChild(cell);
+  }
+
+  // Render SMEM rows
+  const row0 = document.getElementById('row0');
+  const row1 = document.getElementById('row1');
+  for (let i = 0; i < 16; i++) {
+    const c0 = document.createElement('div');
+    c0.className = 'smem-cell even';
+    c0.innerHTML = `[0][${i}]<br><span style="font-size:9px">vec${i*2}</span>`;
+    row0.appendChild(c0);
+
+    const c1 = document.createElement('div');
+    c1.className = 'smem-cell odd';
+    c1.innerHTML = `[1][${i}]<br><span style="font-size:9px">vec${i*2+1}</span>`;
+    row1.appendChild(c1);
+  }
+
+  // Render Q segments in DRAM
+  const qSeg = document.getElementById('qSegments');
+  for (let v = 0; v < 32; v++) {
+    const cell = document.createElement('div');
+    const isEven = (v % 2 === 0);
+    cell.className = 'q-seg ' + (isEven ? 't0' : 't1');
+    cell.innerHTML = `v${v}<br><span style="font-size:8px">t${v}</span>`;
+    qSeg.appendChild(cell);
+  }
+</script>
+
+</body>
+</html>

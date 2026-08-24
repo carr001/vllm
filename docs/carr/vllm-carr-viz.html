@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>vLLM 代码项目多维度分析</title>
+<style>
+:root{
+  --bg:#f7f8fa; --panel:#ffffff; --ink:#1f2329; --ink2:#5b6470; --ink3:#8a929e;
+  --line:#e6e8eb; --line2:#d4d8dd; --brand:#534AB7; --brand-bg:#EEEDFE;
+  --teal:#0F6E56; --teal-bg:#E1F5EE; --coral:#993C1D; --coral-bg:#FAECE7;
+  --blue:#185FA5; --blue-bg:#E6F1FB; --amber:#854F0B; --amber-bg:#FAEEDA;
+  --pink:#993556; --pink-bg:#FBEAF0; --green:#3B6D11; --green-bg:#EAF3DE;
+  --red:#A32D2D; --code:#0b1021; --codeink:#d6deeb;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.65}
+code,.mono{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12.5px}
+a{color:var(--brand);text-decoration:none}
+.wrap{max-width:1180px;margin:0 auto;padding:0 22px 90px}
+header.top{background:var(--panel);border-bottom:1px solid var(--line);padding:20px 0 0}
+.htitle{max-width:1180px;margin:0 auto;padding:0 22px}
+.htitle h1{font-size:21px;font-weight:600;margin:0 0 4px}
+.htitle .sub{color:var(--ink2);font-size:13.5px;margin-bottom:14px}
+.badges{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px}
+.badge{background:var(--brand-bg);color:var(--brand);border-radius:6px;padding:3px 10px;font-size:12px;font-weight:500}
+.badge.g{background:var(--teal-bg);color:var(--teal)}
+.badge.b{background:var(--blue-bg);color:var(--blue)}
+.badge.a{background:var(--amber-bg);color:var(--amber)}
+nav.tabs{max-width:1180px;margin:0 auto;padding:0 14px;display:flex;gap:2px;flex-wrap:wrap}
+nav.tabs button{background:none;border:none;border-bottom:2.5px solid transparent;padding:11px 14px;font-size:13.5px;color:var(--ink2);cursor:pointer;font-weight:500;white-space:nowrap}
+nav.tabs button:hover{color:var(--ink)}
+nav.tabs button.active{color:var(--brand);border-bottom-color:var(--brand)}
+.panel{display:none;padding-top:26px;animation:fade .25s ease}
+.panel.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1}}
+h2.sec{font-size:18px;font-weight:600;margin:6px 0 6px;display:flex;align-items:center;gap:9px}
+h2.sec .n{display:inline-flex;width:26px;height:26px;align-items:center;justify-content:center;background:var(--brand);color:#fff;border-radius:7px;font-size:13px}
+.lead{color:var(--ink2);margin:0 0 20px;font-size:13.5px}
+h3.sub{font-size:15px;font-weight:600;margin:26px 0 10px;padding-left:10px;border-left:3px solid var(--brand)}
+h3.sub.g{border-color:var(--teal)} h3.sub.b{border-color:var(--blue)} h3.sub.a{border-color:var(--amber)} h3.sub.c{border-color:var(--coral)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:14px}
+.grid{display:grid;gap:13px}
+.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:1fr 1fr 1fr}
+@media(max-width:820px){.g2,.g3{grid-template-columns:1fr}}
+.dir{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:10px;background:var(--panel)}
+.dir>summary{cursor:pointer;padding:11px 15px;font-weight:600;font-size:13.5px;list-style:none;display:flex;align-items:center;gap:8px}
+.dir>summary::-webkit-details-marker{display:none}
+.dir>summary::before{content:"▸";color:var(--ink3);transition:.2s;font-size:11px}
+.dir[open]>summary::before{transform:rotate(90deg)}
+.dir>summary .path{color:var(--brand);font-family:"SF Mono",monospace;font-size:12.5px}
+.dir>summary .tag{margin-left:auto;font-weight:400;font-size:11.5px;color:var(--ink3);background:var(--bg);padding:2px 8px;border-radius:5px}
+.dir .body{padding:4px 16px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--ink2)}
+.dir .body ul{margin:8px 0;padding-left:18px}
+.dir .body li{margin:4px 0}
+.fp{font-family:"SF Mono",monospace;font-size:12px;background:var(--brand-bg);color:var(--brand);padding:1px 6px;border-radius:4px;cursor:pointer;white-space:nowrap}
+.fp:hover{background:var(--brand);color:#fff}
+table{width:100%;border-collapse:collapse;font-size:12.8px;margin:6px 0}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:var(--bg);font-weight:600;color:var(--ink)}
+td .mono{color:var(--coral)}
+.pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:11px;font-weight:500;background:var(--teal-bg);color:var(--teal)}
+.pill.d{background:#f1efe8;color:#5f5e5a}
+.codeblk{position:relative;background:#0d1424;color:var(--codeink);border:1px solid #1e2940;border-radius:12px;padding:38px 18px 16px;margin:14px 0;overflow-x:auto;white-space:pre;tab-size:4;-moz-tab-size:4;font-family:"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;font-size:12.5px;line-height:1.85;letter-spacing:.1px;-webkit-font-smoothing:antialiased}
+.codeblk::before{content:"";position:absolute;top:13px;left:16px;width:11px;height:11px;border-radius:50%;background:#ff5f56;box-shadow:18px 0 0 #ffbd2e,36px 0 0 #27c93f}
+.codeblk::after{content:attr(data-lang);position:absolute;top:11px;right:16px;font-size:10.5px;letter-spacing:.4px;color:#5b6b86;font-family:"SF Mono",monospace;text-transform:uppercase}
+.codeblk .c{color:#6b7a99;font-style:italic}
+.codeblk .k{color:#c792ea}
+.codeblk .s{color:#ecc48d}
+.codeblk .f{color:#82aaff}
+.codeblk .v{color:#addb67}
+.codeblk .n{color:#f78c6c}
+.codeblk .o{color:#89ddff}
+.stack{counter-reset:step;margin:8px 0}
+.stack .hop{display:flex;gap:12px;padding:9px 0;border-bottom:1px dashed var(--line)}
+.stack .hop:last-child{border:none}
+.stack .hop .idx{flex:none;counter-increment:step;width:24px;height:24px;border-radius:50%;background:var(--blue-bg);color:var(--blue);font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.stack .hop .idx::before{content:counter(step)}
+.stack .hop .meta{flex:1}
+.stack .hop .meta .fn{font-family:"SF Mono",monospace;font-size:12.3px;color:var(--ink);font-weight:600}
+.stack .hop .meta .ds{color:var(--ink2);font-size:12.5px;margin-top:2px}
+.note{background:var(--amber-bg);border-left:3px solid var(--amber);border-radius:0 8px 8px 0;padding:11px 14px;font-size:12.8px;color:#6b4a14;margin:12px 0}
+.note.b{background:var(--blue-bg);border-color:var(--blue);color:#0c447c}
+.note.g{background:var(--teal-bg);border-color:var(--teal);color:#085041}
+.svgwrap{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin:14px 0}
+.proc{border:1.5px solid var(--line2);border-radius:12px;padding:15px 17px;margin-bottom:13px;background:var(--panel);position:relative}
+.proc .ph{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.proc .ph .dot{width:11px;height:11px;border-radius:50%}
+.proc .ph .nm{font-weight:600;font-size:14.5px}
+.proc .ph .cls{font-family:"SF Mono",monospace;font-size:11.5px;color:var(--ink3);margin-left:auto}
+.proc .role{font-size:12px;font-weight:500;padding:1px 9px;border-radius:5px;background:var(--bg);color:var(--ink2)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12.8px;margin-top:6px}
+.kv dt{color:var(--ink3);font-weight:500}
+.kv dd{margin:0;color:var(--ink2)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin:6px 0 16px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:middle}
+.feat{border:1px solid var(--line);border-radius:12px;background:var(--panel);margin-bottom:12px;overflow:hidden}
+.feat>summary{cursor:pointer;padding:14px 18px;list-style:none;display:flex;align-items:center;gap:11px}
+.feat>summary::-webkit-details-marker{display:none}
+.feat>summary::after{content:"展开 ▾";margin-left:auto;font-size:11.5px;color:var(--ink3);font-weight:400}
+.feat[open]>summary::after{content:"收起 ▴"}
+.feat>summary .ft{font-weight:600;font-size:15px}
+.feat>summary .fd{color:var(--ink2);font-size:12.5px;font-weight:400}
+.feat .fbody{padding:2px 18px 18px;border-top:1px solid var(--line)}
+.t3{display:inline-flex;width:30px;height:30px;border-radius:8px;align-items:center;justify-content:center;font-size:15px;flex:none}
+.searchbox{margin-bottom:16px}
+.searchbox input{width:100%;padding:10px 14px;border:1px solid var(--line2);border-radius:9px;font-size:13.5px;background:var(--panel)}
+.searchbox input:focus{outline:none;border-color:var(--brand)}
+.rel-row{display:flex;align-items:stretch;gap:0;margin:10px 0;flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px}
+.rel-col{flex:1;min-width:150px}
+.rel-col h4{font-size:12.5px;text-align:center;margin:0 0 8px;color:var(--ink2)}
+.rel-item{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin:5px 0;font-size:12px;text-align:center}
+.toc-jump{display:inline-block;margin-top:4px;font-size:12px;color:var(--brand);cursor:pointer}
+.hint{color:var(--ink3);font-size:11.5px}
+.copyok{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 18px;border-radius:8px;font-size:12.5px;opacity:0;transition:.3s;pointer-events:none;z-index:99}
+.copyok.show{opacity:1}
+</style>
+</head>
+<body>
+<h2 class="sr-only" style="position:absolute;left:-9999px">vLLM 代码项目从代码目录、类关系、工程运行时、特性配置参数、调用栈、代码细节与维度关系七个维度的交互式分析</h2>
+<header class="top">
+  <div class="htitle">
+    <h1>vLLM 代码项目 · 多维度分析</h1>
+    <div class="sub">基于真实代码（v1 架构）逐文件溯源 · 路径 <code>github_repos/vllm-carr</code> · 所有结论均带 <span class="fp">文件:行号</span> 引用</div>
+    <div class="badges">
+      <span class="badge">Python 主体</span>
+      <span class="badge a">C++/CUDA 算子 (csrc)</span>
+      <span class="badge g">v1 多进程引擎</span>
+      <span class="badge b">PagedAttention</span>
+      <span class="badge b">连续批处理</span>
+      <span class="badge">FastAPI / OpenAI 兼容</span>
+      <span class="badge g">ZMQ IPC</span>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-t="overview" class="active">维度总览</button>
+    <button data-t="dir">1 · 代码目录</button>
+    <button data-t="cls">2 · 类关系</button>
+    <button data-t="proc">3 · 工程/运行时</button>
+    <button data-t="feat">4 · 特性配置参数</button>
+    <button data-t="stack">5 · 执行调用栈</button>
+    <button data-t="code">6 · 代码详细分析</button>
+    <button data-t="deploy">7 · 任务与部署</button>
+  </nav>
+</header>
+<div class="wrap">
+
+<!-- ============ 0 总览 ============ -->
+<section class="panel active" id="overview">
+  <h2 class="sec"><span class="n">★</span>七个维度的关系总览</h2>
+  <p class="lead">vLLM 是一个高吞吐 LLM 推理 / 在线服务引擎。本分析从七个维度展开，它们并非孤立——<b>目录</b>装着<b>类</b>，类被组织进<b>进程</b>，进程在运行时被一条<b>请求调用栈</b>串起，而各<b>关键特性</b>由<b>配置参数</b>开关、落在特定的类与代码行上。下图是它们的相互映射，点击可跳转到对应维度。</p>
+
+  <div class="svgwrap">
+  <svg viewBox="0 0 680 470" width="100%" font-family="-apple-system,PingFang SC,sans-serif">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#888780" stroke-width="1.5" stroke-linecap="round"/></marker>
+      <marker id="ahb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#993C1D" stroke-width="1.8" stroke-linecap="round"/></marker>
+    </defs>
+    <text x="60" y="28" font-size="13" font-weight="500" fill="#534AB7">① 目录 · 静态组织</text>
+    <text x="290" y="28" font-size="13" font-weight="500" fill="#0F6E56">② 类 · 职责载体</text>
+    <text x="510" y="28" font-size="13" font-weight="500" fill="#993C1D">③ 进程 · 运行时</text>
+    <g font-size="12.5">
+    <rect x="20" y="44" width="150" height="34" rx="7" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/><text x="95" y="65" text-anchor="middle" fill="#26215C">entrypoints</text>
+    <rect x="20" y="92" width="150" height="34" rx="7" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/><text x="95" y="113" text-anchor="middle" fill="#26215C">v1 engine</text>
+    <rect x="20" y="140" width="150" height="34" rx="7" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/><text x="95" y="161" text-anchor="middle" fill="#26215C">v1 core</text>
+    <rect x="20" y="188" width="150" height="34" rx="7" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/><text x="95" y="209" text-anchor="middle" fill="#26215C">v1 worker / attention</text>
+    <rect x="20" y="250" width="150" height="34" rx="7" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/><text x="95" y="271" text-anchor="middle" fill="#26215C">config</text>
+
+    <rect x="255" y="44" width="170" height="34" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="340" y="65" text-anchor="middle" fill="#04342C">AsyncLLM / Serving</text>
+    <rect x="255" y="92" width="170" height="34" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="340" y="113" text-anchor="middle" fill="#04342C">EngineCore / Scheduler</text>
+    <rect x="255" y="140" width="170" height="34" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="340" y="161" text-anchor="middle" fill="#04342C">KVCacheManager / Pool</text>
+    <rect x="255" y="188" width="170" height="34" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="340" y="209" text-anchor="middle" fill="#04342C">GPUWorker / Runner</text>
+
+    <rect x="500" y="44" width="160" height="34" rx="7" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="580" y="65" text-anchor="middle" fill="#4A1B0C">前端进程 API server</text>
+    <rect x="500" y="116" width="160" height="34" rx="7" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="580" y="137" text-anchor="middle" fill="#4A1B0C">EngineCore 子进程</text>
+    <rect x="500" y="188" width="160" height="34" rx="7" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="580" y="209" text-anchor="middle" fill="#4A1B0C">Worker 子进程 ×N</text>
+    </g>
+    <g stroke="#888780" stroke-width="1.3" fill="none">
+      <path d="M170 61 L253 61" marker-end="url(#ah)"/>
+      <path d="M170 109 L253 109" marker-end="url(#ah)"/>
+      <path d="M170 157 L253 157" marker-end="url(#ah)"/>
+      <path d="M170 205 L253 205" marker-end="url(#ah)"/>
+      <path d="M425 61 L498 61" marker-end="url(#ah)"/>
+      <path d="M425 105 L498 128" marker-end="url(#ah)"/>
+      <path d="M425 157 L498 138" stroke-dasharray="4 3" marker-end="url(#ah)"/>
+      <path d="M425 205 L498 205" marker-end="url(#ah)"/>
+    </g>
+    <g stroke="#7F77DD" stroke-width="1.1" fill="none" stroke-dasharray="4 3">
+      <path d="M170 267 C220 267 220 109 253 109" marker-end="url(#ah)"/>
+      <path d="M170 267 C220 267 220 157 253 157" marker-end="url(#ah)"/>
+      <path d="M170 267 C220 267 220 205 253 205" marker-end="url(#ah)"/>
+    </g>
+    <text x="186" y="262" font-size="11" fill="#7F77DD">参数开关</text>
+    <g stroke="#993C1D" stroke-width="1.8" fill="none">
+      <path d="M580 78 L580 114" marker-end="url(#ahb)"/>
+      <path d="M580 150 L580 186" marker-end="url(#ahb)"/>
+    </g>
+    <text x="588" y="100" font-size="11" fill="#993C1D">ZMQ</text>
+    <text x="588" y="172" font-size="11" fill="#993C1D">共享内存MQ</text>
+    <text x="20" y="320" font-size="12" fill="#5b6470">读法：目录装着类 → 类被组织进进程 → 进程间用 ZMQ / 共享内存 / NCCL 通信；config 的参数横切开关各层行为。</text>
+  </svg>
+  </div>
+
+  <div class="grid g3">
+    <div class="card"><h3 class="sub" style="margin-top:0">读法 A · 从静态到动态</h3><p style="font-size:12.8px;color:var(--ink2);margin:0">先看 <b>① 目录</b>了解代码物理组织 → <b>② 类</b>了解谁负责什么 → <b>③ 进程</b>了解这些类在运行时被分配到哪几个 OS 进程。这是"读代码"的顺序。</p></div>
+    <div class="card"><h3 class="sub g" style="margin-top:0">读法 B · 跟一条请求</h3><p style="font-size:12.8px;color:var(--ink2);margin:0">直接看 <b>⑤ 执行调用栈</b>，一条 HTTP 请求如何穿过前端进程、经 ZMQ 进入 EngineCore、再到 Worker 前向，最后流式吐字。这是"理解运行"的捷径。</p></div>
+    <div class="card"><h3 class="sub b" style="margin-top:0">读法 C · 关注某特性</h3><p style="font-size:12.8px;color:var(--ink2);margin:0">看 <b>④ 特性配置参数</b>，每个特性（如 Prefix Cache）都给出"参数→默认值→约束→代码执行链路"，再到 <b>⑥ 代码详细分析</b>看实现细节。</p></div>
+    <div class="card"><h3 class="sub" style="margin-top:0;border-color:var(--coral)">读法 D · 我要部署什么</h3><p style="font-size:12.8px;color:var(--ink2);margin:0">看 <b>⑦ 任务与部署</b>：vLLM 不止对话，还支持 Embedding / Rerank / Classify / Reward / 语音转写——每种的部署命令、执行路径（generate vs pooling）与类关系都在这。</p></div>
+  </div>
+
+  <h3 class="sub">维度交叉映射表</h3>
+  <p class="hint" style="margin-top:-2px">这张表是七个维度的"接缝"：同一个东西在不同维度里叫什么、在哪。</p>
+  <table>
+    <tr><th>运行时进程 (维度3)</th><th>核心类 (维度2)</th><th>所在目录 (维度1)</th><th>承载的特性 (维度4)</th></tr>
+    <tr><td><b>前端进程</b><br><span class="hint">API server</span></td><td>AsyncLLM<br>OpenAIServingChat<br>AsyncMPClient</td><td><span class="fp" data-go="dir">entrypoints/</span><br><span class="fp" data-go="dir">v1/engine/</span></td><td>OpenAI 兼容 API<br>流式 SSE 输出</td></tr>
+    <tr><td><b>EngineCore 子进程</b><br><span class="hint">每 DP rank 一个</span></td><td>EngineCoreProc<br>Scheduler<br>KVCacheManager / BlockPool</td><td><span class="fp" data-go="dir">v1/engine/core.py</span><br><span class="fp" data-go="dir">v1/core/</span></td><td>连续批处理<br>Chunked Prefill<br>Prefix Cache</td></tr>
+    <tr><td><b>Worker 子进程 ×N</b><br><span class="hint">每 TP/PP rank 一个</span></td><td>GPUWorker<br>GPUModelRunner<br>Sampler / Backend</td><td><span class="fp" data-go="dir">v1/worker/</span><br><span class="fp" data-go="dir">v1/attention/</span></td><td>PagedAttention<br>CUDA Graph<br>投机解码 / 量化</td></tr>
+    <tr><td><b>DPCoordinator 进程</b><br><span class="hint">仅 DP&gt;1</span></td><td>DPCoordinatorProc</td><td><span class="fp" data-go="dir">v1/engine/coordinator.py</span></td><td>数据并行负载均衡</td></tr>
+  </table>
+</section>
+
+<!-- ============ 1 目录 ============ -->
+<section class="panel" id="dir">
+  <h2 class="sec"><span class="n">1</span>代码目录详解</h2>
+  <p class="lead">vLLM 顶层分为「构建与文档」与「核心源码 <code>vllm/</code>」两类。<b>真正的运行逻辑几乎全在 <code>vllm/</code> 下</b>，其中 <code>vllm/v1/</code> 是当前默认的新一代引擎实现。下面按"先顶层、再深入 v1"展开，点击展开每个目录。</p>
+  <div class="searchbox"><input id="dirSearch" placeholder="搜索目录名 / 关键词，如 scheduler、attention、entrypoints…"></div>
+
+  <h3 class="sub">A · 仓库顶层目录</h3>
+  <div id="dirList">
+  <details class="dir"><summary><span class="path">vllm/</span> 核心 Python 源码<span class="tag">主包</span></summary><div class="body">整个推理引擎的实现。包含入口、引擎、配置、模型执行、注意力、分布式、量化适配等。其它顶层目录基本都是"围绕它"的辅助。下方 B/C 节专门展开它的子目录。</div></details>
+  <details class="dir"><summary><span class="path">csrc/</span> C++ / CUDA 算子<span class="tag">高性能内核</span></summary><div class="body">Python 调不动的高性能部分用 C++/CUDA 写在这里，编译成扩展供 <code>vllm/_custom_ops.py</code> 调用。<ul>
+    <li><code>attention/</code> · PagedAttention 注意力内核</li>
+    <li><code>cache_kernels.cu</code> · KV cache 的 reshape/拷贝/换页内核（PagedAttention 物理读写）</li>
+    <li><code>moe/</code> · MoE 专家路由内核；<code>mamba/</code> · Mamba/SSM 内核</li>
+    <li><code>quantization/</code> · AWQ/GPTQ/FP8 等量化矩阵乘内核</li>
+    <li><code>custom_all_reduce.cu</code> · 张量并行自定义 all-reduce</li>
+  </ul></div></details>
+  <details class="dir"><summary><span class="path">examples/</span> 使用示例<span class="tag">入门</span></summary><div class="body">离线推理、在线服务、各特性（投机解码、LoRA、量化、多模态）的可运行示例脚本。新人理解 API 用法的最快入口。</div></details>
+  <details class="dir"><summary><span class="path">benchmarks/</span> 性能基准<span class="tag">压测</span></summary><div class="body">吞吐 / 延迟 / 服务化压测脚本（如 <code>benchmark_serving.py</code>），验证调度与批处理效果。</div></details>
+  <details class="dir"><summary><span class="path">tests/</span> 测试<span class="tag">质量</span></summary><div class="body">单元 + 集成 + 端到端测试。按子系统组织（engine、core、worker、sampling 等），是理解某模块"预期行为"的权威参考。</div></details>
+  <details class="dir"><summary><span class="path">docs/</span> 文档源 · <span class="path">requirements/</span> 依赖 · <span class="path">docker/</span> 镜像<span class="tag">工程</span></summary><div class="body"><code>docs/</code> MkDocs 文档；<code>requirements/</code> 按平台拆分的依赖（cuda/rocm/cpu…）；<code>docker/</code> 各平台 Dockerfile。</div></details>
+  <details class="dir"><summary><span class="path">cmake/ · CMakeLists.txt · setup.py · pyproject.toml</span> 构建系统<span class="tag">编译</span></summary><div class="body"><code>CMakeLists.txt</code>(46KB) 驱动 csrc 的 CUDA/C++ 编译；<code>setup.py</code> 把编译产物打进 wheel；<code>pyproject.toml</code> 声明 Python 打包与工具配置。</div></details>
+  <details class="dir"><summary><span class="path">tools/ · .buildkite/ · .github/</span> 开发与 CI<span class="tag">辅助</span></summary><div class="body">lint/格式化/版本脚本、CI 流水线定义。与运行逻辑无关。</div></details>
+  </div>
+
+  <h3 class="sub b">B · <code>vllm/</code> 主包关键子目录</h3>
+  <div id="dirList2">
+  <details class="dir"><summary><span class="path">vllm/v1/</span> ⭐ 新一代引擎（当前默认）<span class="tag">最核心</span></summary><div class="body">v1 是 vLLM 重写的多进程引擎，<b>本分析的主战场</b>。下方 C 节专门展开。包含 engine（前后端）、core（调度+KV）、worker（模型执行）、attention（后端选择）、sample（采样）、spec_decode（投机解码）、executor（多进程编排）。</div></details>
+  <details class="dir"><summary><span class="path">vllm/entrypoints/</span> 入口层<span class="tag">面向用户</span></summary><div class="body">所有"用户怎么用 vLLM"的入口。<ul>
+    <li><code>llm.py</code> · 离线批量推理类 <code>LLM</code>（同步门面）</li>
+    <li><code>openai/api_server.py</code> · OpenAI 兼容 HTTP 服务（FastAPI），<code>vllm serve</code> 的落点</li>
+    <li><code>openai/serving_chat.py / serving_completion.py</code> · 各 endpoint 的业务处理</li>
+    <li><code>openai/protocol.py</code> · 请求/响应的 Pydantic 模型；<code>cli/</code> · 命令行</li>
+    <li><code>launcher.py</code> · 用 uvicorn 拉起 HTTP 服务</li>
+  </ul></div></details>
+  <details class="dir"><summary><span class="path">vllm/config/</span> 配置中心<span class="tag">参数</span></summary><div class="body">v1 把巨型配置按子系统拆成多个 dataclass 文件——<b>维度4 的所有参数都定义在这里</b>。<ul>
+    <li><code>model.py</code> ModelConfig：dtype/max_model_len/quantization/enforce_eager</li>
+    <li><code>cache.py</code> CacheConfig：block_size/gpu_memory_utilization/enable_prefix_caching/kv_cache_dtype</li>
+    <li><code>scheduler.py</code> SchedulerConfig：max_num_batched_tokens/max_num_seqs/chunked_prefill</li>
+    <li><code>parallel.py</code> ParallelConfig：tensor/pipeline/data_parallel_size、expert_parallel</li>
+    <li><code>speculative.py</code> 投机解码；<code>compilation.py</code> CUDA graph/编译</li>
+  </ul></div></details>
+  <details class="dir"><summary><span class="path">vllm/engine/</span> 旧版(v0)引擎<span class="tag">兼容</span></summary><div class="body">v0 时代的引擎实现，逐步被 v1 取代。新代码读 v1 即可，这里仅为兼容保留。</div></details>
+  <details class="dir"><summary><span class="path">vllm/model_executor/</span> 模型定义与层<span class="tag">模型</span></summary><div class="body"><ul>
+    <li><code>models/</code> · 各模型架构实现（Llama/Qwen/Mixtral…）</li>
+    <li><code>layers/</code> · 可复用层：linear、注意力、量化层、MoE、激活、rotary 等</li>
+    <li><code>model_loader/</code> · 权重加载（含量化权重）；<code>custom_op.py</code> · 自定义算子封装</li>
+  </ul></div></details>
+  <details class="dir"><summary><span class="path">vllm/attention/</span> 注意力抽象层<span class="tag">注意力</span></summary><div class="body">顶层注意力抽象（<code>layer.py</code> 定义模型里用的 Attention 层）；v1 的后端选择与具体 backend 在 <code>vllm/v1/attention/</code>。</div></details>
+  <details class="dir"><summary><span class="path">vllm/distributed/</span> 分布式<span class="tag">并行</span></summary><div class="body"><code>parallel_state.py</code> 维护 TP/PP/DP 通信组；<code>device_communicators/</code> 各设备通信实现；<code>kv_transfer/</code> 跨实例 KV 传输（disaggregated prefill）；<code>eplb/</code> 专家负载均衡。</div></details>
+  <details class="dir"><summary><span class="path">vllm/compilation/</span> 图编译与 CUDA Graph<span class="tag">加速</span></summary><div class="body"><code>cuda_graph.py</code>/<code>piecewise_backend.py</code> 等：torch.compile 集成、算子融合 pass、CUDA graph 包装。对应 enforce_eager / cudagraph_mode 参数。</div></details>
+  <details class="dir"><summary><span class="path">vllm/multimodal/ · lora/ · transformers_utils/ · platforms/</span> 横切支撑<span class="tag">支撑</span></summary><div class="body"><code>multimodal/</code> 图像/音频输入处理；<code>lora/</code> LoRA 适配器；<code>transformers_utils/</code> tokenizer/config 加载；<code>platforms/</code> CUDA/ROCm/CPU/TPU 平台抽象（决定默认 block_size、attention backend）。</div></details>
+  </div>
+
+  <h3 class="sub g">C · <code>vllm/v1/</code> 深入展开（引擎核心）</h3>
+  <div id="dirList3">
+  <details class="dir" open><summary><span class="path">v1/engine/</span> 引擎前后端 + 进程编排<span class="tag">大脑外壳</span></summary><div class="body"><ul>
+    <li><code>async_llm.py</code> · <b>前端</b>异步引擎客户端 <code>AsyncLLM</code>，跑在 API server 进程</li>
+    <li><code>core.py</code> · <b>后端</b> <code>EngineCore</code>/<code>EngineCoreProc</code>，跑在独立子进程，含 busy loop</li>
+    <li><code>core_client.py</code> · 前端↔后端的 ZMQ 客户端 <code>AsyncMPClient</code>，并负责 spawn 子进程</li>
+    <li><code>coordinator.py</code> · DP 协调进程；<code>llm_engine.py</code> · 离线同步引擎</li>
+    <li><code>processor.py/input_processor.py</code> · 输入 tokenize；<code>output_processor.py</code> · detokenize 出文本；<code>detokenizer.py</code></li>
+  </ul></div></details>
+  <details class="dir" open><summary><span class="path">v1/core/</span> 调度 + KV cache 管理<span class="tag">心脏</span></summary><div class="body"><ul>
+    <li><code>sched/scheduler.py</code> · <code>Scheduler</code>：连续批处理 + Chunked Prefill + 抢占决策</li>
+    <li><code>kv_cache_manager.py</code> · <code>KVCacheManager</code>：KV 分配/释放门面</li>
+    <li><code>block_pool.py</code> · <code>BlockPool</code>：物理块池 + Prefix Cache 哈希表</li>
+    <li><code>kv_cache_coordinator.py</code> · 协调多 KV group；<code>single_type_kv_cache_manager.py</code> · 单类型(全/滑窗)分配</li>
+    <li><code>kv_cache_utils.py</code> · <code>KVCacheBlock</code>/块哈希/LRU 空闲链</li>
+  </ul></div></details>
+  <details class="dir"><summary><span class="path">v1/worker/</span> 设备级模型执行<span class="tag">手脚</span></summary><div class="body"><ul>
+    <li><code>gpu_worker.py</code> · <code>GPUWorker</code>：设备/分布式/显存 profiling 编排</li>
+    <li><code>gpu_model_runner.py</code> · <code>GPUModelRunner</code>：输入准备→前向→logits→采样 全流程（最重）</li>
+    <li><code>worker_base.py</code> · Worker 抽象；<code>block_table.py</code> · 块表；<code>gpu_input_batch.py</code> · 持久批</li>
+    <li><code>cpu_worker.py / tpu_worker.py / xpu_worker.py</code> · 其它平台</li>
+  </ul></div></details>
+  <details class="dir"><summary><span class="path">v1/executor/</span> 多进程执行器<span class="tag">编排 Worker</span></summary><div class="body"><code>multiproc_executor.py</code> 的 <code>MultiprocExecutor</code> 在 EngineCore 内拉起 W 个 <code>WorkerProc</code> 子进程（对应 TP×PP）；另有 Ray 执行器、abstract 接口。</div></details>
+  <details class="dir"><summary><span class="path">v1/attention/</span> 注意力后端选择<span class="tag">PagedAttn</span></summary><div class="body"><code>backends/registry.py</code> 枚举所有后端（FlashAttention/FlashInfer/Triton/各 MLA）；<code>selector.py</code> 按平台+配置选后端；<code>backends/flash_attn.py</code> 等实现里做 PagedAttention 的 KV 物理读写。</div></details>
+  <details class="dir"><summary><span class="path">v1/sample/ · v1/spec_decode/</span> 采样 + 投机解码<span class="tag">出 token</span></summary><div class="body"><code>sample/sampler.py</code> <code>Sampler</code>：greedy/温度/top-p/top-k；<code>sample/rejection_sampler.py</code> 投机解码验证；<code>spec_decode/ngram_proposer.py</code>、<code>eagle.py</code> 生成草稿 token。</div></details>
+  <details class="dir"><summary><span class="path">v1/structured_output/ · v1/metrics/ · v1/kv_offload/</span> 其它子系统<span class="tag">扩展</span></summary><div class="body">结构化输出(JSON/正则约束解码)、指标统计、KV 卸载到 CPU/磁盘。</div></details>
+  </div>
+</section>
+
+<!-- ============ 2 类关系 ============ -->
+<section class="panel" id="cls">
+  <h2 class="sec"><span class="n">2</span>类关系与职责</h2>
+  <p class="lead">vLLM v1 的类可分四层：<b>入口层</b>（接收请求）、<b>引擎前后端</b>（AsyncLLM ↔ EngineCore，跨进程）、<b>调度与 KV</b>（决定算什么、内存怎么分）、<b>执行与采样</b>（真正跑模型出 token）。下图先看整体协作，再逐类详解。</p>
+
+  <div class="svgwrap">
+  <svg viewBox="0 0 680 540" width="100%" font-family="-apple-system,PingFang SC,sans-serif">
+    <defs>
+      <marker id="c-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linecap="round"/></marker>
+    </defs>
+    <g font-size="12">
+    <rect x="245" y="20" width="190" height="46" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="340" y="38" text-anchor="middle" font-weight="500" fill="#042C53">OpenAIServingChat</text><text x="340" y="55" text-anchor="middle" fill="#185FA5">+create_chat_completion()</text>
+
+    <rect x="60" y="110" width="180" height="58" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="150" y="128" text-anchor="middle" font-weight="500" fill="#042C53">AsyncLLM</text><text x="150" y="145" text-anchor="middle" fill="#185FA5">+generate()</text><text x="150" y="161" text-anchor="middle" fill="#185FA5">-_run_output_handler()</text>
+    <rect x="270" y="110" width="180" height="58" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="360" y="128" text-anchor="middle" font-weight="500" fill="#042C53">AsyncMPClient</text><text x="360" y="145" text-anchor="middle" fill="#185FA5">+add_request_async()</text><text x="360" y="161" text-anchor="middle" fill="#185FA5">+zmq_send_recv()</text>
+
+    <rect x="245" y="210" width="200" height="46" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/><text x="345" y="228" text-anchor="middle" font-weight="500" fill="#26215C">EngineCoreProc</text><text x="345" y="245" text-anchor="middle" fill="#534AB7">+run_busy_loop() +step()</text>
+
+    <rect x="40" y="300" width="180" height="58" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="130" y="318" text-anchor="middle" font-weight="500" fill="#04342C">Scheduler</text><text x="130" y="335" text-anchor="middle" fill="#0F6E56">+schedule()</text><text x="130" y="351" text-anchor="middle" fill="#0F6E56">+update_from_output()</text>
+    <rect x="40" y="392" width="180" height="58" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="130" y="410" text-anchor="middle" font-weight="500" fill="#04342C">KVCacheManager</text><text x="130" y="427" text-anchor="middle" fill="#0F6E56">+allocate_slots()</text><text x="130" y="443" text-anchor="middle" fill="#0F6E56">+get_computed_blocks()</text>
+    <rect x="40" y="474" width="180" height="42" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="130" y="492" text-anchor="middle" font-weight="500" fill="#04342C">BlockPool</text><text x="130" y="508" text-anchor="middle" fill="#0F6E56">前缀缓存哈希表</text>
+
+    <rect x="430" y="300" width="210" height="46" rx="8" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="535" y="318" text-anchor="middle" font-weight="500" fill="#4A1B0C">MultiprocExecutor</text><text x="535" y="335" text-anchor="middle" fill="#993C1D">+execute_model() +start_workers()</text>
+    <rect x="430" y="370" width="210" height="58" rx="8" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="535" y="388" text-anchor="middle" font-weight="500" fill="#4A1B0C">GPUWorker / GPUModelRunner</text><text x="535" y="405" text-anchor="middle" fill="#993C1D">+execute_model()</text><text x="535" y="421" text-anchor="middle" fill="#993C1D">+_prepare_inputs() +_sample()</text>
+    <rect x="430" y="452" width="210" height="42" rx="8" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="535" y="470" text-anchor="middle" font-weight="500" fill="#4A1B0C">Sampler / RejectionSampler</text><text x="535" y="486" text-anchor="middle" fill="#993C1D">+forward()</text>
+    </g>
+    <g stroke="#5b6470" stroke-width="1.2" fill="none" font-size="11">
+      <path d="M310 66 C260 90 200 95 150 108" marker-end="url(#c-ah)"/>
+      <path d="M150 168 C150 185 280 195 280 208" marker-end="url(#c-ah)"/>
+      <path d="M360 168 L355 208" stroke-dasharray="4 3" marker-end="url(#c-ah)"/>
+      <path d="M300 256 C220 275 180 285 150 298" marker-end="url(#c-ah)"/>
+      <path d="M390 256 C470 275 510 285 535 298" marker-end="url(#c-ah)"/>
+      <path d="M130 358 L130 390" marker-end="url(#c-ah)"/>
+      <path d="M130 450 L130 472" marker-end="url(#c-ah)"/>
+      <path d="M535 346 L535 368" stroke-dasharray="4 3" marker-end="url(#c-ah)"/>
+      <path d="M535 428 L535 450" marker-end="url(#c-ah)"/>
+    </g>
+    <g font-size="10.5" fill="#8a929e">
+      <text x="232" y="92">调用 generate</text>
+      <text x="183" y="190">委托</text>
+      <text x="362" y="192">ZMQ 跨进程</text>
+      <text x="195" y="278">每步调度</text>
+      <text x="448" y="278">执行模型</text>
+      <text x="136" y="378">申请/释放 KV</text>
+      <text x="136" y="467">委托块管理</text>
+      <text x="540" y="362">×N 子进程</text>
+      <text x="540" y="444">采样</text>
+    </g>
+  </svg>
+  </div>
+
+  <h3 class="sub b">入口 / 前端层</h3>
+  <div class="grid g2">
+    <div class="card"><b>OpenAIServingChat</b> <span class="fp" data-c="serving_chat.py:224">serving_chat.py:224</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">处理 <code>/v1/chat/completions</code>。套对话模板、tokenize（<span class="fp" data-c="serving_chat.py:408">408</span>）、调 <code>engine_client.generate()</code>（<span class="fp" data-c="serving_chat.py:418">418</span>），流式时逐块 yield SSE。持有 AsyncLLM 引用。</p></div>
+    <div class="card"><b>AsyncLLM</b> <span class="fp" data-c="async_llm.py:52">async_llm.py:52</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">前端异步引擎门面（<code>EngineClient</code>）。<code>generate()</code>（<span class="fp" data-c="async_llm.py:389">389</span>）建队列并 yield；<code>add_request()</code> 登记请求；后台 <code>_run_output_handler()</code>（<span class="fp" data-c="async_llm.py:483">483</span>）从 EngineCore 拉输出、detokenize、回填队列。</p></div>
+    <div class="card"><b>AsyncMPClient</b> <span class="fp" data-c="core_client.py:812">core_client.py:812</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">前端↔后端的 ZMQ 客户端（基类 <code>MPClient</code> <span class="fp" data-c="core_client.py:431">431</span>）。<code>add_request_async()</code>（<span class="fp" data-c="core_client.py:959">959</span>）把请求经 ROUTER socket 发往 EngineCore 子进程；并起 ZMQ 接收任务填充输出队列。<b>它还负责 spawn EngineCore 子进程</b>。</p></div>
+    <div class="card"><b>LLM / LLMEngine</b> <span class="fp" data-c="llm.py:93">llm.py:93</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">离线批量推理的同步门面。内部聚合 <code>v1.engine.LLMEngine</code>（<span class="fp" data-c="llm.py:338">338</span>），<code>generate()</code> 同进程同步 <code>step()</code> 循环，无 ZMQ、无后台任务——便于对比理解在线版多出的复杂度。</p></div>
+  </div>
+
+  <h3 class="sub g">引擎后端 / 调度核心层</h3>
+  <div class="grid g2">
+    <div class="card"><b>EngineCore / EngineCoreProc</b> <span class="fp" data-c="core.py:79">core.py:79</span> / <span class="fp" data-c="core.py:637">637</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">引擎后端，跑在独立子进程。<code>run_busy_loop()</code>（<span class="fp" data-c="core.py:948">948</span>）无限循环：取请求 → <code>step()</code>（<span class="fp" data-c="core.py:370">370</span>）：<code>scheduler.schedule()</code> → <code>executor.execute_model()</code> → <code>scheduler.update_from_output()</code> → 输出经 ZMQ 回前端。</p></div>
+    <div class="card"><b>Scheduler</b> <span class="fp" data-c="scheduler.py:65">scheduler.py:65</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px"><code>schedule()</code>（<span class="fp" data-c="scheduler.py:252">252</span>）每步决定 running+waiting 哪些请求执行、分配 token 预算。v1 无 prefill/decode 之分，统一靠 <code>num_computed_tokens</code> 追赶。承载连续批处理、Chunked Prefill、抢占。产出 <code>SchedulerOutput</code>（<span class="fp" data-c="scheduler.py:762">762</span>）。</p></div>
+    <div class="card"><b>KVCacheManager</b> <span class="fp" data-c="kv_cache_manager.py:94">kv_cache_manager.py:94</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">KV 内存门面。<code>get_computed_blocks()</code>（<span class="fp" data-c="kv_cache_manager.py:164">164</span>）查前缀缓存；<code>allocate_slots()</code>（<span class="fp" data-c="kv_cache_manager.py:206">206</span>）三阶段分配，不够返回 None 触发抢占；<code>free()</code> 逆序释放。委托 coordinator + block_pool。</p></div>
+    <div class="card"><b>BlockPool</b> <span class="fp" data-c="block_pool.py:128">block_pool.py:128</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">管理全部物理 KV 块、LRU 空闲队列、以及 Prefix Cache 哈希表 <code>cached_block_hash_to_block</code>（<span class="fp" data-c="block_pool.py:169">169</span>）。<code>cache_full_blocks()</code> 写缓存，<code>get_cached_block()</code> 命中复用，<code>_maybe_evict_cached_block()</code> 驱逐。</p></div>
+    <div class="card"><b>KVCacheCoordinator / SingleTypeKVCacheManager</b> <span class="fp" data-c="kv_cache_coordinator.py:28">coordinator:28</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">协调多 KV cache group（全注意力/滑窗/Mamba 混合模型），向下委派单类型管理器实现 <code>find_longest_cache_hit</code>（<span class="fp" data-c="single_type_kv_cache_manager.py:393">single_type:393</span>）。</p></div>
+    <div class="card"><b>KVCacheBlock / FreeKVCacheBlockQueue</b> <span class="fp" data-c="kv_cache_utils.py:108">kv_cache_utils.py:108</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">单块元数据（block_id/ref_cnt/hash/空闲链指针）；<code>FreeKVCacheBlockQueue</code>（<span class="fp" data-c="kv_cache_utils.py:156">156</span>）是 O(1) 删除的 LRU 双链表。这套"固定块+块表"即 PagedAttention 的分页落地。</p></div>
+  </div>
+
+  <h3 class="sub c">执行 / 采样层</h3>
+  <div class="grid g2">
+    <div class="card"><b>MultiprocExecutor</b> <span class="fp" data-c="multiproc_executor.py:92">multiproc_executor.py:92</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">在 EngineCore 内拉起 W 个 <code>WorkerProc</code>（<span class="fp" data-c="multiproc_executor.py:473">473</span>）子进程（TP×PP）。用共享内存 <code>MessageQueue</code>（<span class="fp" data-c="multiproc_executor.py:139">139</span>）向所有 Worker 广播 <code>SchedulerOutput</code>。</p></div>
+    <div class="card"><b>GPUWorker</b> <span class="fp" data-c="gpu_worker.py:67">gpu_worker.py:67</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">进程/设备级编排：设 CUDA 设备、分布式初始化、显存 profiling。<code>determine_available_memory()</code>（<span class="fp" data-c="gpu_worker.py:283">283</span>）跑 dummy 前向测峰值，算出可用 KV block 数（对应 gpu_memory_utilization）。<code>execute_model()</code>（<span class="fp" data-c="gpu_worker.py:581">581</span>）委托 runner。</p></div>
+    <div class="card"><b>GPUModelRunner</b> <span class="fp" data-c="gpu_model_runner.py:3109">gpu_model_runner.py</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px">最重的类。<code>execute_model()</code>（<span class="fp" data-c="gpu_model_runner.py:3109">3109</span>）：<code>_prepare_inputs</code>（<span class="fp" data-c="gpu_model_runner.py:1347">1347</span>）→ 前向 → <code>compute_logits</code> → <code>_sample</code>（<span class="fp" data-c="gpu_model_runner.py:2725">2725</span>）。持有 model、sampler、drafter、KV、attention metadata。CUDA graph capture 也在此（<span class="fp" data-c="gpu_model_runner.py:4758">4758</span>）。</p></div>
+    <div class="card"><b>Sampler / RejectionSampler / Proposer</b> <span class="fp" data-c="sampler.py:67">sampler.py:67</span><p style="margin:6px 0 0;color:var(--ink2);font-size:12.8px"><code>Sampler.forward()</code>（<span class="fp" data-c="sampler.py:67">67</span>）做 greedy/温度/top-p/top-k；投机解码时改用 <code>RejectionSampler</code>（<span class="fp" data-c="rejection_sampler.py:59">rejection:59</span>）验证由 <code>NgramProposer</code>/<code>EagleProposer</code> 生成的草稿 token。</p></div>
+  </div>
+
+  <div class="note g">理解要点：<b>跨进程边界在 AsyncMPClient ↔ EngineCoreProc 之间（ZMQ）</b>，以及 <b>MultiprocExecutor ↔ WorkerProc 之间（共享内存）</b>。同一进程内是普通方法调用；跨进程则是消息传递。这条边界正是维度2(类)与维度3(进程)的接缝。</div>
+</section>
+
+<!-- ============ 3 工程/运行时 ============ -->
+<section class="panel" id="proc">
+  <h2 class="sec"><span class="n">3</span>工程维度 · 怎么装 / 怎么启动 / 几个进程</h2>
+  <p class="lead">这一维度回答三个问题：<b>怎么装</b>、<b>怎么启动</b>、<b>启动后跑了几个进程、每个进程具体干什么</b>。并配实际例子。</p>
+
+  <h3 class="sub c">A · 安装</h3>
+  <div class="codeblk" data-lang="bash"><span class="c"># 1) pip 安装（CUDA 预编译 wheel，最常用）</span>
+pip install vllm
+
+<span class="c"># 2) 从本仓库源码安装（需要编译 csrc 里的 CUDA 算子，较慢）</span>
+<span class="k">cd</span> vllm-carr
+pip install -e .        <span class="c"># 触发 setup.py → CMakeLists.txt 编译 C++/CUDA</span>
+
+<span class="c"># 3) Docker（生产推荐，见 docker/Dockerfile）</span>
+docker run --gpus all -p 8000:8000 vllm/vllm-openai \
+  --model Qwen/Qwen2.5-7B-Instruct</div>
+  <h3 class="sub c">B · 启动（在线服务）</h3>
+  <div class="codeblk" data-lang="bash"><span class="c"># 单卡启动 OpenAI 兼容服务（落点：entrypoints/openai/api_server.py:1378 __main__）</span>
+vllm serve Qwen/Qwen2.5-7B-Instruct --port 8000
+
+<span class="c"># 等价的 python 直跑</span>
+python -m vllm.entrypoints.openai.api_server --model Qwen/Qwen2.5-7B-Instruct
+
+<span class="c"># 4 卡张量并行 + 调大批处理 + 开 fp8 KV cache 的例子</span>
+vllm serve Qwen/Qwen2.5-72B-Instruct \
+  --tensor-parallel-size 4 \
+  --max-num-batched-tokens 8192 \
+  --gpu-memory-utilization 0.92 \
+  --kv-cache-dtype fp8
+
+<span class="c"># 启动后客户端调用（流式）：</span>
+curl http://localhost:8000/v1/chat/completions -d '{
+  "model":"Qwen/Qwen2.5-7B-Instruct",
+  "messages":[{"role":"user","content":"你好"}],
+  "stream":true }'</div>
+  <h3 class="sub">C · 启动后到底有几个进程？（以 <code>vllm serve --tensor-parallel-size 4</code> 为例）</h3>
+  <p class="lead" style="margin-bottom:14px">v1 是<b>三层多进程</b>架构。上面这条命令（单 DP、TP=4）会拉起 <b>1 + 1 + 4 = 6 个进程</b>：1 个前端进程、1 个 EngineCore 子进程、4 个 Worker 子进程。下面逐个进程说明它在干什么。</p>
+
+  <div class="legend">
+    <span><i style="background:#993C1D"></i>前端进程（主进程）</span>
+    <span><i style="background:#534AB7"></i>EngineCore 子进程</span>
+    <span><i style="background:#0F6E56"></i>Worker 子进程 ×TP×PP</span>
+    <span><i style="background:#185FA5"></i>DPCoordinator（仅 DP&gt;1）</span>
+  </div>
+
+  <div class="svgwrap">
+  <svg viewBox="0 0 680 430" width="100%" font-family="-apple-system,PingFang SC,sans-serif">
+    <defs>
+      <marker id="p-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5b6470" stroke-width="1.6" stroke-linecap="round"/></marker>
+    </defs>
+    <rect x="250" y="14" width="180" height="30" rx="6" fill="#2C2C2A"/><text x="340" y="34" text-anchor="middle" font-size="12" fill="#fff" font-family="monospace">vllm serve --tp 4</text>
+    <rect x="20" y="70" width="640" height="78" rx="12" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/>
+    <text x="34" y="90" font-size="12.5" font-weight="500" fill="#993C1D">① 前端进程 · API server（主进程，1 个）</text>
+    <g font-size="12">
+      <rect x="40" y="100" width="160" height="34" rx="7" fill="#fff" stroke="#993C1D" stroke-width="0.5"/><text x="120" y="121" text-anchor="middle" fill="#4A1B0C">uvicorn / FastAPI</text>
+      <rect x="260" y="100" width="160" height="34" rx="7" fill="#fff" stroke="#993C1D" stroke-width="0.5"/><text x="340" y="121" text-anchor="middle" fill="#4A1B0C">AsyncLLM</text>
+      <rect x="480" y="100" width="160" height="34" rx="7" fill="#fff" stroke="#993C1D" stroke-width="0.5"/><text x="560" y="121" text-anchor="middle" fill="#4A1B0C">AsyncMPClient (ZMQ)</text>
+    </g>
+    <rect x="20" y="190" width="640" height="78" rx="12" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/>
+    <text x="34" y="210" font-size="12.5" font-weight="500" fill="#534AB7">② EngineCore 子进程（每 DP rank 一个，1 个）</text>
+    <g font-size="12">
+      <rect x="40" y="220" width="140" height="34" rx="7" fill="#fff" stroke="#534AB7" stroke-width="0.5"/><text x="110" y="241" text-anchor="middle" fill="#26215C">run_busy_loop</text>
+      <rect x="200" y="220" width="130" height="34" rx="7" fill="#fff" stroke="#534AB7" stroke-width="0.5"/><text x="265" y="241" text-anchor="middle" fill="#26215C">Scheduler</text>
+      <rect x="350" y="220" width="150" height="34" rx="7" fill="#fff" stroke="#534AB7" stroke-width="0.5"/><text x="425" y="241" text-anchor="middle" fill="#26215C">KVCache / BlockPool</text>
+      <rect x="520" y="220" width="120" height="34" rx="7" fill="#fff" stroke="#534AB7" stroke-width="0.5"/><text x="580" y="241" text-anchor="middle" fill="#26215C">MultiprocExec</text>
+    </g>
+    <rect x="20" y="320" width="640" height="78" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/>
+    <text x="34" y="340" font-size="12.5" font-weight="500" fill="#0F6E56">③ Worker 子进程（每 TP rank 一个，4 个，各绑一张 GPU）</text>
+    <g font-size="12">
+      <rect x="40" y="350" width="140" height="34" rx="7" fill="#fff" stroke="#0F6E56" stroke-width="0.5"/><text x="110" y="371" text-anchor="middle" fill="#04342C">Worker0 / GPU0</text>
+      <rect x="200" y="350" width="140" height="34" rx="7" fill="#fff" stroke="#0F6E56" stroke-width="0.5"/><text x="270" y="371" text-anchor="middle" fill="#04342C">Worker1 / GPU1</text>
+      <rect x="360" y="350" width="140" height="34" rx="7" fill="#fff" stroke="#0F6E56" stroke-width="0.5"/><text x="430" y="371" text-anchor="middle" fill="#04342C">Worker2 / GPU2</text>
+      <rect x="520" y="350" width="120" height="34" rx="7" fill="#fff" stroke="#0F6E56" stroke-width="0.5"/><text x="580" y="371" text-anchor="middle" fill="#04342C">Worker3 / GPU3</text>
+    </g>
+    <g stroke="#5b6470" stroke-width="1.6" fill="none">
+      <path d="M340 44 L340 68" marker-end="url(#p-ah)"/>
+      <path d="M560 134 C560 165 340 165 265 188 L265 218" marker-end="url(#p-ah)"/>
+      <path d="M580 254 C580 285 430 290 430 318 L430 348" marker-end="url(#p-ah)"/>
+    </g>
+    <g font-size="10.5" fill="#5b6470">
+      <text x="566" y="160">ZMQ 发送 EngineCoreRequest</text>
+      <text x="586" y="285">共享内存广播</text>
+    </g>
+    <path d="M180 367 C190 405 350 405 360 367" stroke="#0F6E56" stroke-width="1.3" fill="none" stroke-dasharray="4 3" marker-end="url(#p-ah)"/>
+    <text x="232" y="412" font-size="10.5" fill="#0F6E56">NCCL all-reduce（TP 同步）</text>
+  </svg>
+  </div>
+
+  <div class="proc" style="border-color:#993C1D">
+    <div class="ph"><span class="dot" style="background:#993C1D"></span><span class="nm">进程 ① 前端进程（API server，主进程）</span><span class="role">1 个</span><span class="cls">AsyncLLM + AsyncMPClient</span></div>
+    <p style="margin:4px 0 8px;color:var(--ink2);font-size:13px">由 <code>run_server</code>（<span class="fp" data-c="api_server.py:1312">api_server.py:1312</span>）启动。<b>不做任何 GPU 计算</b>，只负责：</p>
+    <dl class="kv">
+      <dt>HTTP 接入</dt><dd>uvicorn 跑 FastAPI app（<span class="fp" data-c="launcher.py:27">launcher.py:27</span>），暴露 <code>/v1/chat/completions</code> 等 endpoint，解析/校验请求。</dd>
+      <dt>tokenize</dt><dd>在本进程把文本转成 token id（<code>InputProcessor.process_inputs</code> <span class="fp" data-c="input_processor.py:446">input_processor.py:446</span>），打包成 <code>EngineCoreRequest</code>。</dd>
+      <dt>转发</dt><dd><code>AsyncMPClient</code> 经 <b>ZMQ</b> 把请求 push 给 EngineCore 子进程（<span class="fp" data-c="core_client.py:927">core_client.py:927</span>）。</dd>
+      <dt>收结果 + detokenize</dt><dd>后台 <code>output_handler</code>（<span class="fp" data-c="async_llm.py:498">async_llm.py:498</span>）从 ZMQ 拉回 token、detokenize 成文本、流式 SSE 写回客户端。</dd>
+    </dl>
+    <p style="margin:8px 0 0;font-size:12.5px;color:var(--ink3)"><b>例：</b>用户发 "你好" → 这个进程把它 tokenize 成 <code>[108386,...]</code>，发给 EngineCore；稍后陆续收到 token id，detokenize 回 "你"、"好"、"！"，一段段以 <code>data: {...}</code> 推给浏览器。</p>
+  </div>
+
+  <div class="proc" style="border-color:#534AB7">
+    <div class="ph"><span class="dot" style="background:#534AB7"></span><span class="nm">进程 ② EngineCore 子进程</span><span class="role">每 DP rank 1 个</span><span class="cls">EngineCoreProc</span></div>
+    <p style="margin:4px 0 8px;color:var(--ink2);font-size:13px">由前端的 <code>AsyncMPClient</code> 通过 <code>launch_core_engines</code> → <code>CoreEngineProcManager</code> 用 <code>context.Process(...)</code> spawn 出来（<span class="fp" data-c="utils.py:119">engine/utils.py:119</span>），进程名 <code>EngineCore_DP0</code>，入口 <code>run_engine_core</code>（<span class="fp" data-c="core.py:882">core.py:882</span>）。<b>它是引擎的"大脑"，但 GPU 计算又下放给 Worker。</b></p>
+    <dl class="kv">
+      <dt>busy loop</dt><dd><code>run_busy_loop</code>（<span class="fp" data-c="core.py:948">core.py:948</span>）无限循环：① 从 ZMQ 输入队列取新请求 ② <code>step()</code> 跑一步 ③ 把输出 put 到 ZMQ 输出队列。</dd>
+      <dt>调度</dt><dd>每步 <code>Scheduler.schedule()</code>（<span class="fp" data-c="scheduler.py:252">scheduler.py:252</span>）决定本步算哪些请求的哪些 token（连续批处理 + Chunked Prefill）。</dd>
+      <dt>KV 内存</dt><dd>持有 <code>KVCacheManager</code>/<code>BlockPool</code>，为请求分配/释放 KV 块、命中前缀缓存。</dd>
+      <dt>驱动执行</dt><dd>通过 <code>MultiprocExecutor.execute_model()</code> 把 <code>SchedulerOutput</code> 经共享内存广播给所有 Worker，并收回结果。</dd>
+    </dl>
+    <p style="margin:8px 0 0;font-size:12.5px;color:var(--ink3)"><b>例：</b>此刻队列里有 3 个请求（A 在解码、B 是新来的长 prompt、C 在解码）。这一步 Scheduler 决定：给 A、C 各算 1 个 decode token，给 B 算 2048 个 prompt token（被 Chunked Prefill 截断），打包成一个 batch 交给 Worker。</p>
+  </div>
+
+  <div class="proc" style="border-color:#0F6E56">
+    <div class="ph"><span class="dot" style="background:#0F6E56"></span><span class="nm">进程 ③ Worker 子进程 ×4</span><span class="role">每 TP×PP rank 1 个</span><span class="cls">WorkerProc → GPUWorker/GPUModelRunner</span></div>
+    <p style="margin:4px 0 8px;color:var(--ink2);font-size:13px">由 EngineCore 内的 <code>MultiprocExecutor</code> 对每个 rank 调 <code>WorkerProc.make_worker_process</code> 用 <code>context.Process(...)</code> spawn（<span class="fp" data-c="multiproc_executor.py:593">multiproc_executor.py:593</span>），进程名 <code>VllmWorker-0..3</code>，各绑一张 GPU。<b>真正的矩阵乘、注意力、采样都在这里。</b></p>
+    <dl class="kv">
+      <dt>各持模型分片</dt><dd>TP=4 时，每个 Worker 只加载 1/4 的权重（注意力头/FFN 列切分），共同凑成完整模型。</dd>
+      <dt>等待广播</dt><dd>从共享内存 <code>MessageQueue</code> 收到 EngineCore 广播的 <code>SchedulerOutput</code>。</dd>
+      <dt>前向推理</dt><dd><code>GPUModelRunner.execute_model()</code>（<span class="fp" data-c="gpu_model_runner.py:3109">gpu_model_runner.py:3109</span>）：准备输入 → model.forward（PagedAttention 读写自己分片的 KV 块）→ 算 logits。</dd>
+      <dt>TP 同步</dt><dd>每层注意力/FFN 后用 <b>NCCL all-reduce</b> 把 4 张卡的部分和合并。</dd>
+      <dt>采样</dt><dd>仅最后一个 PP rank 跑 <code>Sampler</code> 出 token id，回传 EngineCore。</dd>
+    </dl>
+    <p style="margin:8px 0 0;font-size:12.5px;color:var(--ink3)"><b>例：</b>收到上面那个 batch 后，4 个 Worker 各算自己 1/4 的注意力头，all-reduce 合并，Worker3（末 rank）采样得到 A 的下个 token "界"、C 的下个 token "。"，连同 B 的 prefill 完成状态一起回传 EngineCore。</p>
+  </div>
+
+  <div class="proc" style="border-color:#185FA5">
+    <div class="ph"><span class="dot" style="background:#185FA5"></span><span class="nm">进程 ④ DPCoordinator（可选，仅 <code>--data-parallel-size &gt; 1</code>）</span><span class="role">1 个</span><span class="cls">DPCoordinatorProc</span></div>
+    <p style="margin:4px 0 8px;color:var(--ink2);font-size:13px">独立进程，名 <code>VLLM_DP_Coordinator</code>（<span class="fp" data-c="coordinator.py:80">coordinator.py:80</span>）。多个 EngineCore（每 DP rank 一个）时，它做<b>负载均衡 + 波次协调</b>：收集各 engine 的队列长度并广播，让前端把新请求发给最空闲的 engine；维护全局 "wave" 状态，空闲引擎跑 dummy batch 保持 DP 同步。</p>
+    <p style="margin:8px 0 0;font-size:12.5px;color:var(--ink3)"><b>进程数小结：</b>总进程 ≈ <code>1（前端）+ DP×(1 EngineCore + TP×PP Worker) + (DP&gt;1 ? 1 Coordinator : 0)</code>。例：DP=2,TP=4 → 1 + 2×(1+4) + 1 = <b>12 个进程</b>。</p>
+  </div>
+
+  <h3 class="sub b">D · 离线 vs 在线 进程对比</h3>
+  <table>
+    <tr><th>场景</th><th>进程数</th><th>通信</th><th>说明</th></tr>
+    <tr><td><code>LLM(...).generate()</code> 离线</td><td><b>单进程</b>（多卡时仍会 spawn Worker）</td><td>同进程方法调用</td><td>无 ZMQ、无后台 output handler，<code>step()</code> 同步循环。适合批量离线推理与理解核心逻辑。</td></tr>
+    <tr><td><code>vllm serve</code> 在线</td><td><b>多进程</b>（见上）</td><td>ZMQ + 共享内存 + NCCL</td><td>前端与引擎解耦，引擎与 Worker 解耦，支持高并发与水平扩展。</td></tr>
+  </table>
+
+  <h3 class="sub">E · 进程启动调用栈（从 <code>vllm serve</code> 到各进程拉起）</h3>
+  <p class="lead" style="margin-bottom:14px">前面讲了"启动后有几个进程、各干什么"。这里补上"<b>这些进程是怎么被一层层 spawn 出来的</b>"——从命令入口开始，到三道 <b>spawn 边界</b>（★）依次拉起 EngineCore、Worker、DPCoordinator 的完整调用栈，每帧带 <code>文件:行号</code>。</p>
+
+  <div class="svgwrap">
+  <svg viewBox="0 0 680 360" width="100%" font-family="-apple-system,PingFang SC,sans-serif">
+    <defs>
+      <marker id="b-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5b6470" stroke-width="1.5" stroke-linecap="round"/></marker>
+    </defs>
+    <rect x="250" y="14" width="180" height="32" rx="7" fill="#2C2C2A"/><text x="340" y="35" text-anchor="middle" font-size="12" fill="#fff" font-family="monospace">vllm serve &lt;model&gt;</text>
+    <rect x="40" y="74" width="600" height="58" rx="11" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/>
+    <text x="54" y="94" font-size="12.5" font-weight="500" fill="#993C1D">进程① 前端 / API server（本进程）</text>
+    <text x="54" y="114" font-size="11" fill="#4A1B0C" font-family="monospace">cli main → ServeSubcommand.cmd → run_server → AsyncLLM.__init__ → MPClient.__init__ → launch_core_engines</text>
+    <text x="54" y="127" font-size="10.5" fill="#993C1D">同进程内 uvicorn 起 HTTP（launcher.serve_http）</text>
+
+    <rect x="40" y="170" width="600" height="56" rx="11" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/>
+    <text x="54" y="190" font-size="12.5" font-weight="500" fill="#534AB7">进程② EngineCore 子进程（×DP）</text>
+    <text x="54" y="210" font-size="11" fill="#26215C" font-family="monospace">run_engine_core → EngineCoreProc.__init__ → executor_class(...) → run_busy_loop</text>
+    <text x="54" y="223" font-size="10.5" fill="#534AB7">就绪同步：ZMQ handshake（wait_for_engine_startup ↔ _perform_handshakes）</text>
+
+    <rect x="40" y="264" width="290" height="56" rx="11" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/>
+    <text x="54" y="284" font-size="12.5" font-weight="500" fill="#04342C">进程③ Worker 子进程（×TP×PP）</text>
+    <text x="54" y="303" font-size="10.5" fill="#04342C" font-family="monospace">worker_main → init_device → load_model</text>
+    <text x="54" y="316" font-size="10" fill="#0F6E56">就绪同步：Pipe 发 READY</text>
+
+    <rect x="350" y="264" width="290" height="56" rx="11" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/>
+    <text x="364" y="284" font-size="12.5" font-weight="500" fill="#042C53">DPCoordinator 进程（仅 DP&gt;1）</text>
+    <text x="364" y="303" font-size="10.5" fill="#042C53" font-family="monospace">run_coordinator（VLLM_DP_Coordinator）</text>
+    <text x="364" y="316" font-size="10" fill="#185FA5">由前端 launch_core_engines 发起</text>
+
+    <g stroke="#5b6470" stroke-width="1.6" fill="none">
+      <path d="M340 46 L340 72" marker-end="url(#b-ah)"/>
+      <path d="M200 132 L200 168" marker-end="url(#b-ah)"/>
+      <path d="M185 226 L185 262" marker-end="url(#b-ah)"/>
+      <path d="M560 132 C560 150 495 150 495 262" marker-end="url(#b-ah)"/>
+    </g>
+    <g font-size="10" fill="#993C1D" font-weight="500">
+      <text x="208" y="152">★边界A spawn (utils.py:150 proc.start)</text>
+      <text x="193" y="246">★边界B spawn (multiproc_executor.py:600)</text>
+      <text x="500" y="200">★边界C spawn (coordinator.py:92)</text>
+    </g>
+  </svg>
+  </div>
+
+  <h3 class="sub c" style="margin-top:18px">逐帧调用栈 ①：CLI → 前端进程</h3>
+  <div class="card"><div class="stack">
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">main · entrypoints/cli/main.py:64</div><div class="ds">遍历 CMD_MODULES，args.dispatch_function(args) 分发到子命令</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">ServeSubcommand.cmd · entrypoints/cli/serve.py:48</div><div class="ds">单 server 走 uvloop.run(run_server(args))（:60）；headless/多 server 另走分支</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">run_server → run_server_worker · openai/api_server.py:1312 / 1322</div><div class="ds">async with build_async_engine_client(:1338) 拿 engine_client，serve_http(:1351)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">build_async_engine_client_from_engine_args · api_server.py:173</div><div class="ds">:214 AsyncLLM.from_vllm_config(...) 构造前端引擎客户端</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">serve_http · entrypoints/launcher.py:27</div><div class="ds">:65 uvicorn.Server → :71 create_task(server.serve()) 拉起 HTTP（仍在本进程）</div></div></div>
+  </div></div>
+
+  <h3 class="sub" style="border-color:#534AB7">逐帧调用栈 ②：前端 → ★spawn EngineCore 子进程</h3>
+  <div class="card"><div class="stack">
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">AsyncLLM.__init__ · async_llm.py:53</div><div class="ds">:132 self.engine_core = EngineCoreClient.make_async_mp_client(...)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">make_async_mp_client · core_client.py:99</div><div class="ds">DP=1 → AsyncMPClient(:122)；DP&gt;1 → DP(LB)AsyncMPClient</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">MPClient.__init__ · core_client.py:444</div><div class="ds">:479 with launch_core_engines(...) as (engine_manager, coordinator, addresses)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">launch_core_engines · engine/utils.py:770</div><div class="ds">:902 CoreEngineProcManager(EngineCoreProc.run_engine_core, ...)；:921 wait_for_engine_startup 等就绪</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">★ CoreEngineProcManager.__init__ · engine/utils.py:86</div><div class="ds">:119 context.Process(target=run_engine_core, name="EngineCore_DP{i}")；:150 proc.start() —— spawn 子进程</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">[子进程] run_engine_core · core.py:882</div><div class="ds">:927 EngineCoreProc(...) 或 :919 DPEngineCoreProc；:929 run_busy_loop()</div></div></div>
+  </div></div>
+
+  <h3 class="sub g">逐帧调用栈 ③：EngineCore → 创建 Executor → ★spawn Worker 子进程</h3>
+  <div class="card"><div class="stack">
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">EngineCoreProc.__init__ → EngineCore.__init__ · core.py:642 / 82</div><div class="ds">先 _perform_handshakes(:663)；:106 self.model_executor = executor_class(vllm_config)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">Executor.get_class · v1/executor/abstract.py:46</div><div class="ds">mp 后端 → :63 MultiprocExecutor</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">MultiprocExecutor._init_executor · multiproc_executor.py:99</div><div class="ds">:155 for rank: WorkerProc.make_worker_process(...)；:172 wait_for_ready</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">★ make_worker_process · multiproc_executor.py:567</div><div class="ds">:577 Pipe 就绪管道 + death pipe；:593 context.Process(target=worker_main, name="VllmWorker-{rank}")；:600 proc.start() —— spawn 子进程</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">[子进程] worker_main · multiproc_executor.py:674</div><div class="ds">:720 WorkerProc(...) → 构造内 init_device(:551) + load_model(:560)；:724 ready_writer.send(READY)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">父侧就绪同步 · wait_for_ready · multiproc_executor.py:628</div><div class="ds">:637 轮询各 Pipe 收 READY；death pipe 用于父进程退出时联动终止 Worker</div></div></div>
+  </div></div>
+
+  <h3 class="sub b">逐帧调用栈 ④：DPCoordinator（仅 <code>--data-parallel-size &gt; 1</code>）</h3>
+  <div class="card"><div class="stack">
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">触发条件 · engine/utils.py:822</div><div class="ds">needs_dp_coordinator and not offline and dp_rank==0 时才创建</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">★ DPCoordinator.__init__ · coordinator.py:58</div><div class="ds">:80 context.Process(target=DPCoordinatorProc.run_coordinator, name="VLLM_DP_Coordinator")；:92 proc.start()</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">[子进程] run_coordinator · coordinator.py:131</div><div class="ds">主循环 process_input_socket(:153)，做 DP 负载均衡与波次协调</div></div></div>
+  </div></div>
+
+  <div class="note">三道 spawn 边界都用 <code>multiprocessing</code> 的 <code>context.Process(...).start()</code>：<b>边界A</b>由前端发起拉 EngineCore；<b>边界B</b>由 EngineCore 发起拉 Worker（每 TP/PP rank 一个）；<b>边界C</b>仅 DP&gt;1 由前端拉 Coordinator。就绪同步两套机制：EngineCore 用 <b>ZMQ handshake</b>，Worker 用 <b>Pipe READY 信号</b>。全部就绪后，前端的 <code>serve_http</code> 才开始接收请求。</div>
+</section>
+
+<!-- ============ 4 特性配置参数 ============ -->
+<section class="panel" id="feat">
+  <h2 class="sec"><span class="n">4</span>关键特性 ↔ 配置参数</h2>
+  <p class="lead">vLLM 的高吞吐来自一组关键特性，每个特性都由 <code>vllm/config/</code> 里的参数开关，并落在特定的类与代码行。下面每个特性给出：<b>它做什么 · 配置参数（含义/默认值/约束）· 举例 · 代码执行链路</b>。点击展开。<span class="hint">默认值均取自 config dataclass 字段定义。</span></p>
+
+  <details class="feat" open>
+    <summary><span class="t3" style="background:var(--blue-bg);color:var(--blue)">▦</span><span><span class="ft">PagedAttention · 分页 KV cache</span> <span class="fd">把 KV cache 切成固定大小的"块"，像操作系统分页一样按需分配，消除碎片</span></span></summary>
+    <div class="fbody">
+      <table>
+        <tr><th>参数</th><th>含义</th><th>默认值</th><th>约束 / 定义</th></tr>
+        <tr><td class="mono">block_size</td><td>每个 KV 块容纳的 token 数</td><td><span class="pill d">平台定</span></td><td>∈{1,8,16,32,64,128,256}；CUDA 上 ≤32 <span class="fp" data-c="cache.py:43">cache.py:43</span></td></tr>
+        <tr><td class="mono">gpu_memory_utilization</td><td>允许引擎占用的显存比例（剩余留给 KV）</td><td><span class="pill">0.9</span></td><td>gt=0, le=1 <span class="fp" data-c="cache.py:50">cache.py:50</span></td></tr>
+        <tr><td class="mono">kv_cache_dtype</td><td>KV cache 数据类型，可省显存</td><td><span class="pill d">auto</span></td><td>auto/fp8/fp8_e4m3/fp8_e5m2… <span class="fp" data-c="cache.py:60">cache.py:60</span></td></tr>
+        <tr><td class="mono">swap_space</td><td>抢占时换出到 CPU 的空间(GiB)</td><td><span class="pill">4</span></td><td><span class="fp" data-c="cache.py:58">cache.py:58</span></td></tr>
+      </table>
+      <div class="note b"><b>举例：</b><code>--gpu-memory-utilization 0.92 --kv-cache-dtype fp8</code>。引擎先用 0.92 显存放权重+激活，剩下的全部切成 block_size=16 的块；fp8 让每个 KV 元素只占 1 字节，块数翻倍 → 能容纳更多并发请求。</div>
+      <p style="font-size:12.8px;color:var(--ink2);margin:10px 0 4px"><b>代码执行链路（一个 token 的 KV 如何被分页存取）：</b></p>
+      <div class="stack">
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">GPUWorker.determine_available_memory · gpu_worker.py:283</div><div class="ds">启动时跑 dummy 前向测峰值，按 gpu_memory_utilization 算出可用 KV 显存 → 块总数</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">BlockPool.__init__ · block_pool.py:160</div><div class="ds">把全部块初始化进 FreeKVCacheBlockQueue（LRU 空闲链），block_id=0 设为 null_block</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">KVCacheManager.allocate_slots · kv_cache_manager.py:206</div><div class="ds">请求需要新槽位时，从空闲链取块、建立"逻辑 token → 物理块"的块表</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">FlashAttentionImpl.forward · backends/flash_attn.py:580 → reshape_and_cache_flash:665</div><div class="ds">前向时把本步新算的 K/V 按 slot 写入对应物理块（PagedAttention 的物理读写），再用 paged cache 做 attention(716)</div></div></div>
+      </div>
+    </div>
+  </details>
+
+  <details class="feat">
+    <summary><span class="t3" style="background:var(--teal-bg);color:var(--teal)">⇄</span><span><span class="ft">连续批处理 Continuous Batching</span> <span class="fd">每一步动态重组 batch，新请求随到随入、完成请求即出，GPU 不空转</span></span></summary>
+    <div class="fbody">
+      <table>
+        <tr><th>参数</th><th>含义</th><th>默认值</th><th>约束 / 定义</th></tr>
+        <tr><td class="mono">max_num_batched_tokens</td><td>单步 batch 的 token 预算上限</td><td><span class="pill">2048</span><span class="hint">(测试默认,实际由引擎算)</span></td><td>ge=1 <span class="fp" data-c="scheduler.py:50">scheduler.py:50</span></td></tr>
+        <tr><td class="mono">max_num_seqs</td><td>单步最多并发序列数</td><td><span class="pill">128</span></td><td>ge=1 <span class="fp" data-c="scheduler.py:57">scheduler.py:57</span></td></tr>
+      </table>
+      <div class="note g"><b>举例：</b>3 个请求 A(解码中)、B(刚到的长 prompt)、C(解码中)。传统静态批处理要等整批同进同出；vLLM 每步把 A、C 的 decode token 与 B 的 prefill chunk <b>混在同一个 batch</b>，token 总量受 max_num_batched_tokens 约束。某请求生成完 EOS 就立即移出 running，空位让新请求顶上。</div>
+      <p style="font-size:12.8px;color:var(--ink2);margin:10px 0 4px"><b>代码执行链路：</b></p>
+      <div class="stack">
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">Scheduler.schedule · scheduler.py:252</div><div class="ds">每步入口，token_budget = max_num_batched_tokens (271)</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">先调度 RUNNING · scheduler.py:283</div><div class="ds">while 循环给每个解码中请求算 num_new_tokens，用 continue 而非 break(345) → 允许填空，不严格 FCFS</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">再调度 WAITING · scheduler.py:463</div><div class="ds">受 max_num_running_reqs 限制(464)，新请求 allocate_slots 后移入 running(661)</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">打包 SchedulerOutput · scheduler.py:762</div><div class="ds">running+waiting 混合成一个 batch 交给 executor</div></div></div>
+      </div>
+    </div>
+  </details>
+
+  <details class="feat">
+    <summary><span class="t3" style="background:var(--amber-bg);color:var(--amber)">✂</span><span><span class="ft">Chunked Prefill · 分块预填充</span> <span class="fd">把超长 prompt 拆成多个 chunk 分步计算，避免一个长请求阻塞解码</span></span></summary>
+    <div class="fbody">
+      <table>
+        <tr><th>参数</th><th>含义</th><th>默认值</th><th>约束 / 定义</th></tr>
+        <tr><td class="mono">enable_chunked_prefill</td><td>是否开启分块预填充</td><td><span class="pill">True</span></td><td>encoder-decoder 模型强制关 <span class="fp" data-c="scheduler.py:78">scheduler.py:78</span></td></tr>
+        <tr><td class="mono">long_prefill_token_threshold</td><td>单请求单步 prefill token 上限</td><td><span class="pill d">0(自动)</span></td><td>多 partial prefill 时自动设为 max_model_len×0.04 <span class="fp" data-c="scheduler.py:74">scheduler.py:74</span></td></tr>
+      </table>
+      <div class="note"><b>举例：</b>一个 30000 token 的长文档 prompt。若不分块，这一步要算完全部 30000 token，期间其它请求的解码全被卡住。开启后，每步只算 min(剩余, max_num_batched_tokens)=2048 个 token，分 ~15 步完成，期间穿插其它请求的 decode，整体延迟更平滑。</div>
+      <p style="font-size:12.8px;color:var(--ink2);margin:10px 0 4px"><b>代码执行链路：</b></p>
+      <div class="stack">
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">Scheduler WAITING 分支 · scheduler.py:567</div><div class="ds">num_new_tokens = request.num_tokens − num_computed_tokens（整个未算 prompt）</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">关闭分块时 · scheduler.py:574</div><div class="ds">若 num_new_tokens &gt; token_budget 直接 break，不拆分</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">开启分块时 · scheduler.py:582</div><div class="ds">num_new_tokens = min(num_new_tokens, token_budget) → 本步只算一个 chunk</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">下一步继续 · 因 num_computed_tokens 已推进</div><div class="ds">同一请求多步累进，直到 prompt 算完转入解码</div></div></div>
+      </div>
+    </div>
+  </details>
+
+  <details class="feat">
+    <summary><span class="t3" style="background:var(--pink-bg);color:var(--pink)">⟲</span><span><span class="ft">Prefix Cache · 前缀缓存</span> <span class="fd">不同请求共享相同前缀（如同一 system prompt）的 KV，命中即跳过重算</span></span></summary>
+    <div class="fbody">
+      <table>
+        <tr><th>参数</th><th>含义</th><th>默认值</th><th>约束 / 定义</th></tr>
+        <tr><td class="mono">enable_prefix_caching</td><td>是否开启前缀缓存</td><td><span class="pill">True</span></td><td><span class="fp" data-c="cache.py:77">cache.py:77</span></td></tr>
+        <tr><td class="mono">prefix_caching_hash_algo</td><td>块哈希算法</td><td><span class="pill d">sha256</span></td><td>sha256/sha256_cbor/xxhash/xxhash_cbor <span class="fp" data-c="cache.py:79">cache.py:79</span></td></tr>
+      </table>
+      <div class="note" style="background:var(--pink-bg);border-color:var(--pink);color:#72243E"><b>举例：</b>1000 个请求都带同一段 800 token 的 system prompt。第一个请求算完后，这 800 token 的 KV 块被哈希存入缓存；后续 999 个请求命中前缀，<b>直接复用已算好的 KV 块，跳过 800 token 的 prefill</b>，首 token 延迟大幅下降。</div>
+      <p style="font-size:12.8px;color:var(--ink2);margin:10px 0 4px"><b>代码执行链路：</b></p>
+      <div class="stack">
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">块哈希计算 · kv_cache_utils.py:525 hash_block_tokens</div><div class="ds">以 (父块hash, 本块token_ids, extra_keys) 链式哈希，仅对满块计算(583)</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">查命中 · KVCacheManager.get_computed_blocks · kv_cache_manager.py:164</div><div class="ds">调 coordinator.find_longest_cache_hit(190) 沿 hash 链逐块查</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">命中查表 · single_type_kv_cache_manager.py:393 → block_pool.get_cached_block:182</div><div class="ds">从 cached_block_hash_to_block 查到块，首个 miss 即停；命中块 touch() 增引用</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">写缓存 · BlockPool.cache_full_blocks · block_pool.py:209</div><div class="ds">本请求算完的满块写入哈希表，供后续请求复用</div></div></div>
+      </div>
+    </div>
+  </details>
+
+  <details class="feat">
+    <summary><span class="t3" style="background:var(--green-bg);color:var(--green)">⫶</span><span><span class="ft">投机解码 Speculative Decoding</span> <span class="fd">用小模型/n-gram 先猜多个 token，大模型一次性验证，加速解码</span></span></summary>
+    <div class="fbody">
+      <table>
+        <tr><th>参数</th><th>含义</th><th>默认值</th><th>约束 / 定义</th></tr>
+        <tr><td class="mono">method</td><td>投机方法</td><td><span class="pill d">None(自动探测)</span></td><td>ngram/eagle/eagle3/medusa/mlp_speculator/draft_model/mtp <span class="fp" data-c="speculative.py:67">speculative.py:67</span></td></tr>
+        <tr><td class="mono">num_speculative_tokens</td><td>每步猜测的 token 数</td><td><span class="pill d">None</span></td><td>gt=0，未给时取 draft model <span class="fp" data-c="speculative.py:61">speculative.py:61</span></td></tr>
+      </table>
+      <div class="note g"><b>举例：</b><code>--speculative-config '{"method":"ngram","num_speculative_tokens":4}'</code>。生成 "中华人民共和" 后，ngram 从上文猜出接下来很可能是 "国"+3 个 token，大模型一次 forward 同时验证这 4 个；若全接受，<b>一步顶四步</b>。</div>
+      <p style="font-size:12.8px;color:var(--ink2);margin:10px 0 4px"><b>代码执行链路：</b></p>
+      <div class="stack">
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">proposer 初始化 · gpu_model_runner.py:434</div><div class="ds">按 method 建 NgramProposer(439)/EagleProposer(443)/Medusa(449)，并建 RejectionSampler(457)</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">生成草稿 · propose_draft_token_ids · gpu_model_runner.py:3628</div><div class="ds">ngram 走 NgramProposer.propose(ngram_proposer.py:130, numba 加速)；eagle 走 EagleProposer.propose(eagle.py:230)</div></div></div>
+        <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">验证接受 · _sample → RejectionSampler · gpu_model_runner.py:2747</div><div class="ds">rejection_sampler.py:59 forward：先采 bonus token(101)，再对草稿做拒绝采样(345) 决定接受几个</div></div></div>
+      </div>
+    </div>
+  </details>
+
+  <details class="feat">
+    <summary><span class="t3" style="background:var(--amber-bg);color:var(--amber)">◈</span><span><span class="ft">量化 Quantization</span> <span class="fd">用低比特权重/KV 减小显存与带宽，提升吞吐</span></span></summary>
+    <div class="fbody">
+      <table>
+        <tr><th>参数</th><th>含义</th><th>默认值</th><th>约束 / 定义</th></tr>
+        <tr><td class="mono">quantization</td><td>权重量化方法</td><td><span class="pill d">None(读模型config)</span></td><td>awq/gptq/gptq_marlin/fp8/compressed-tensors/bitsandbytes/gguf… 共 28 种 <span class="fp" data-c="model.py:189">model.py:189</span></td></tr>
+        <tr><td class="mono">kv_cache_dtype</td><td>KV 量化（与上面 PagedAttention 共用）</td><td><span class="pill d">auto</span></td><td>fp8_e4m3/fp8_e5m2 等 <span class="fp" data-c="cache.py:60">cache.py:60</span></td></tr>
+      </table>
+      <div class="note"><b>举例：</b><code>vllm serve TheBloke/Llama-2-70B-AWQ --quantization awq</code>。70B 模型 FP16 需 ~140GB，AWQ 4bit 后仅 ~35GB，单卡即可加载。量化矩阵乘的 CUDA 内核在 <code>csrc/quantization/</code>，由 <code>model_executor/layers/</code> 的量化 Linear 层调用。</div>
+    </div>
+  </details>
+
+  <details class="feat">
+    <summary><span class="t3" style="background:var(--brand-bg);color:var(--brand)">⊞</span><span><span class="ft">并行 TP / PP / DP / EP</span> <span class="fd">把模型/数据切到多卡多机，突破单卡显存与算力上限</span></span></summary>
+    <div class="fbody">
+      <table>
+        <tr><th>参数</th><th>含义</th><th>默认值</th><th>约束 / 定义</th></tr>
+        <tr><td class="mono">tensor_parallel_size</td><td>张量并行（层内切分，每卡算一部分）</td><td><span class="pill">1</span></td><td><span class="fp" data-c="parallel.py:101">parallel.py:101</span></td></tr>
+        <tr><td class="mono">pipeline_parallel_size</td><td>流水线并行（层间切分，每卡几层）</td><td><span class="pill">1</span></td><td>world_size=PP×TP×… <span class="fp" data-c="parallel.py:99">parallel.py:99</span></td></tr>
+        <tr><td class="mono">data_parallel_size</td><td>数据并行（多副本，分摊请求）</td><td><span class="pill">1</span></td><td>引出 DPCoordinator <span class="fp" data-c="parallel.py:105">parallel.py:105</span></td></tr>
+        <tr><td class="mono">enable_expert_parallel</td><td>MoE 专家并行（替代 TP 切专家）</td><td><span class="pill d">False</span></td><td><span class="fp" data-c="parallel.py:137">parallel.py:137</span></td></tr>
+      </table>
+      <div class="note b"><b>举例：</b><code>--tensor-parallel-size 4</code> → 拉起 4 个 Worker 进程，每个加载 1/4 权重，每层用 NCCL all-reduce 合并（见维度3 进程③）。<code>--pipeline-parallel-size 2 --tensor-parallel-size 4</code> → 8 个 Worker，分 2 段流水线、每段 4 路张量并行。TP 通信密集适合单机内 NVLink；PP 通信少适合跨机。</div>
+    </div>
+  </details>
+
+  <details class="feat">
+    <summary><span class="t3" style="background:var(--coral-bg);color:var(--coral)">◷</span><span><span class="ft">CUDA Graph · 图捕获加速</span> <span class="fd">把固定形状的前向录成 CUDA graph，重放时省去 kernel 启动开销</span></span></summary>
+    <div class="fbody">
+      <table>
+        <tr><th>参数</th><th>含义</th><th>默认值</th><th>约束 / 定义</th></tr>
+        <tr><td class="mono">enforce_eager</td><td>强制 eager（禁用 CUDA graph）</td><td><span class="pill d">False</span></td><td>True=纯 eager，便于调试 <span class="fp" data-c="model.py:196">model.py:196</span></td></tr>
+        <tr><td class="mono">cudagraph_mode</td><td>图捕获模式</td><td><span class="pill">FULL_AND_PIECEWISE</span></td><td>NONE/PIECEWISE/FULL… <span class="fp" data-c="compilation.py:474">compilation.py:474</span></td></tr>
+      </table>
+      <div class="note"><b>举例：</b>默认开启时，启动阶段 <code>GPUModelRunner.capture_model</code>（<span class="fp" data-c="gpu_model_runner.py:4758">gpu_model_runner.py:4758</span>）对各 batch size 倒序捕获 graph；运行时 <code>CudagraphDispatcher</code> 按当前 batch 形状选对应 graph 重放。调试遇到怪异报错时加 <code>--enforce-eager</code> 关掉它定位问题。</div>
+    </div>
+  </details>
+</section>
+
+<!-- ============ 5 执行调用栈 ============ -->
+<section class="panel" id="stack">
+  <h2 class="sec"><span class="n">5</span>执行调用栈 · 一条请求的完整旅程</h2>
+  <p class="lead">把维度 1/2/3 串起来：一条 <code>/v1/chat/completions</code> 流式请求从进入 FastAPI 到 token 流出，<b>跨越前端进程与 EngineCore 子进程两个边界</b>。下面先看时序图，再看逐跳调用栈。</p>
+
+  <div class="svgwrap">
+  <svg viewBox="0 0 680 540" width="100%" font-family="-apple-system,PingFang SC,sans-serif">
+    <defs>
+      <marker id="s-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#185FA5" stroke-width="1.5" stroke-linecap="round"/></marker>
+      <marker id="s-ahr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#993C1D" stroke-width="1.5" stroke-linecap="round"/></marker>
+    </defs>
+    <g font-size="11" text-anchor="middle">
+      <rect x="20" y="14" width="80" height="30" rx="6" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="60" y="33" fill="#042C53">客户端</text>
+      <rect x="118" y="14" width="92" height="30" rx="6" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="164" y="33" fill="#4A1B0C">api_server</text>
+      <rect x="228" y="14" width="92" height="30" rx="6" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="274" y="33" fill="#4A1B0C">AsyncLLM</text>
+      <rect x="338" y="14" width="100" height="30" rx="6" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="388" y="33" fill="#4A1B0C">AsyncMPClient</text>
+      <rect x="456" y="14" width="100" height="30" rx="6" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/><text x="506" y="33" fill="#26215C">EngineCore</text>
+      <rect x="574" y="14" width="86" height="30" rx="6" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="617" y="33" fill="#04342C">Worker</text>
+    </g>
+    <g stroke="#d4d8dd" stroke-width="1" stroke-dasharray="3 3">
+      <line x1="60" y1="44" x2="60" y2="520"/><line x1="164" y1="44" x2="164" y2="520"/><line x1="274" y1="44" x2="274" y2="520"/><line x1="388" y1="44" x2="388" y2="520"/><line x1="506" y1="44" x2="506" y2="520"/><line x1="617" y1="44" x2="617" y2="520"/>
+    </g>
+    <g font-size="10.5" fill="#1f2329">
+      <line x1="60" y1="64" x2="164" y2="64" stroke="#185FA5" stroke-width="1.3" marker-end="url(#s-ah)"/><text x="64" y="60">① POST chat/completions 流式</text>
+      <rect x="138" y="76" width="52" height="20" fill="#FAECE7" stroke="#993C1D" stroke-width="0.5"/><text x="196" y="90" font-size="10" fill="#993C1D">② tokenize (input_processor:446)</text>
+      <line x1="164" y1="112" x2="274" y2="112" stroke="#185FA5" stroke-width="1.3" marker-end="url(#s-ah)"/><text x="168" y="108">③ engine.generate</text>
+      <rect x="248" y="124" width="52" height="20" fill="#FAECE7" stroke="#993C1D" stroke-width="0.5"/><text x="306" y="138" font-size="10" fill="#993C1D">④ add_request 建队列+启 handler</text>
+      <line x1="274" y1="160" x2="388" y2="160" stroke="#185FA5" stroke-width="1.3" marker-end="url(#s-ah)"/><text x="278" y="156">⑤ add_request_async (959)</text>
+      <line x1="388" y1="188" x2="506" y2="188" stroke="#185FA5" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#s-ah)"/><text x="392" y="184" fill="#534AB7">⑥ ★ZMQ 发送 (core_client:927)</text>
+    </g>
+    <rect x="448" y="206" width="212" height="150" rx="8" fill="none" stroke="#534AB7" stroke-width="0.8" stroke-dasharray="3 3"/>
+    <text x="454" y="220" font-size="10.5" fill="#534AB7">loop · EngineCore busy loop (core:948)</text>
+    <g font-size="10.5" fill="#1f2329">
+      <rect x="480" y="230" width="52" height="20" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/><text x="538" y="244" font-size="10" fill="#534AB7">⑦ schedule (scheduler:252)</text>
+      <line x1="506" y1="266" x2="617" y2="266" stroke="#185FA5" stroke-width="1.3" marker-end="url(#s-ah)"/><text x="500" y="262" font-size="10">⑧ execute_model 广播</text>
+      <rect x="591" y="278" width="52" height="20" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/><text x="585" y="292" font-size="10" fill="#0F6E56" text-anchor="end">⑨ 前向+采样</text>
+      <line x1="617" y1="316" x2="506" y2="316" stroke="#993C1D" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#s-ahr)"/><text x="510" y="312" font-size="10">⑩ ModelRunnerOutput</text>
+      <line x1="506" y1="344" x2="388" y2="344" stroke="#993C1D" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#s-ahr)"/><text x="392" y="340" font-size="10">⑪ ZMQ 回传 outputs</text>
+    </g>
+    <g font-size="10.5" fill="#1f2329">
+      <line x1="388" y1="378" x2="274" y2="378" stroke="#993C1D" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#s-ahr)"/><text x="278" y="374">⑫ output_handler 收到 (502)</text>
+      <rect x="248" y="390" width="52" height="20" fill="#FAECE7" stroke="#993C1D" stroke-width="0.5"/><text x="306" y="404" font-size="10" fill="#993C1D">⑬ detokenize (output_processor:489)</text>
+      <line x1="274" y1="426" x2="164" y2="426" stroke="#993C1D" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#s-ahr)"/><text x="168" y="422">⑭ yield RequestOutput</text>
+      <line x1="164" y1="454" x2="60" y2="454" stroke="#993C1D" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#s-ahr)"/><text x="64" y="450">⑮ SSE 推送增量 (serving_chat:1285)</text>
+      <line x1="164" y1="482" x2="60" y2="482" stroke="#993C1D" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#s-ahr)"/><text x="64" y="478">⑯ data: [DONE]</text>
+    </g>
+  </svg>
+  </div>
+
+  <h3 class="sub b">逐跳调用栈（在线 <code>/v1/chat/completions</code>，每跳带 文件:行号）</h3>
+  <div class="card">
+  <div class="stack">
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">create_chat_completion · api_server.py:490</div><div class="ds">FastAPI 路由，从 app.state 取 handler，调 handler.create_chat_completion (500)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">OpenAIServingChat.create_chat_completion · serving_chat.py:224</div><div class="ds">校验模型、取 tokenizer、_preprocess_chat 套对话模板得 engine_prompts (313)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">_process_inputs → InputProcessor.process_inputs · input_processor.py:446</div><div class="ds">tokenize / 多模态预处理 (preprocess:511)，产出 EngineCoreRequest（仍在前端进程）</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">engine_client.generate · async_llm.py:389</div><div class="ds">add_request 建 RequestOutputCollector 队列(343)，确保 output_handler 在跑(336)，while 循环取队列并 yield(443)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">_add_request → engine_core.add_request_async · core_client.py:959</div><div class="ds">先 output_processor.add_request 登记(376)，再 _send_input(ADD)(961)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">★ 跨进程 · input_socket.send_multipart · core_client.py:927</div><div class="ds">ZMQ 把 EngineCoreRequest 发往 EngineCore 子进程 —— 前端进程的活到此告一段落</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">[子进程] EngineCore.step · core.py:370</div><div class="ds">schedule()(381) → executor.execute_model(382) → update_from_output(395) → EngineCoreOutputs 经 ZMQ 回传</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">[子进程] GPUModelRunner.execute_model · gpu_model_runner.py:3109</div><div class="ds">_prepare_inputs(3180)→forward(3291)→compute_logits(3327)→_sample(3415) 出 token id</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">★ 回前端 · output_handler · async_llm.py:498</div><div class="ds">后台任务 get_output_async(502) 从 ZMQ 拉回 outputs</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">OutputProcessor.process_outputs · output_processor.py:489</div><div class="ds">detokenizer.update detokenize(544)→make_request_output(556)→queue.put 回填请求队列(566)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">回到 generate 的 yield · async_llm.py:443</div><div class="ds">第 4 跳的 while 循环 q.get() 拿到 RequestOutput 并 yield</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">chat_completion_stream_generator · serving_chat.py:608 → yield SSE:1285</div><div class="ds">逐块 yield "data: {...}"，末尾 "data: [DONE]"(1347)</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">StreamingResponse · api_server.py:516</div><div class="ds">uvicorn 把 SSE 流写回客户端</div></div></div>
+  </div>
+  </div>
+
+  <h3 class="sub g">对比 · 离线 <code>LLM().generate()</code> 调用栈（无跨进程）</h3>
+  <div class="card">
+  <div class="stack">
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">LLM.generate · llm.py:371</div><div class="ds">_validate_and_add_requests(1571) → _add_request(1734) 登记</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">LLM._run_engine · llm.py:1745</div><div class="ds">while has_unfinished_requests: step_outputs = llm_engine.step() (1763) —— 同进程同步循环</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">LLMEngine.step → Scheduler.schedule → Executor → ModelRunner</div><div class="ds">与在线版同样的调度/执行核心，但无 ZMQ、无后台 handler；OutputProcessor 因 queue=None 直接 return 列表(output_processor.py:567)</div></div></div>
+  </div>
+  </div>
+</section>
+
+<!-- ============ 6 代码详细分析 ============ -->
+<section class="panel" id="code">
+  <h2 class="sec"><span class="n">6</span>代码详细分析 · 核心实现拆解</h2>
+  <p class="lead">挑四段最能体现 vLLM 设计精髓的核心代码逻辑做"代码级"拆解。所有行号可点击复制。</p>
+
+  <h3 class="sub g">① EngineCore busy loop —— 引擎的心跳</h3>
+  <p style="font-size:13px;color:var(--ink2)">这是 EngineCore 子进程的主循环（<span class="fp" data-c="core.py:948">core.py:948</span>），整个引擎所有推理都由它驱动。注意 IO 与计算分离：ZMQ 收发在独立线程，主循环只管"取请求 + 跑一步 + 出结果"。</p>
+  <div class="codeblk" data-lang="python"><span class="c"># core.py:948 run_busy_loop（简化）</span>
+<span class="k">def</span> <span class="f">run_busy_loop</span>(self):
+    <span class="k">while</span> True:
+        <span class="c"># 1) 阻塞取新请求/控制命令（来自 ZMQ 输入线程填充的队列）</span>
+        self.<span class="f">_process_input_queue</span>()            <span class="c"># core.py:958</span>
+        <span class="c"># 2) 跑引擎一步：调度→执行→产出</span>
+        self.<span class="f">_process_engine_step</span>()           <span class="c"># core.py:985 → step()</span>
+
+<span class="c"># core.py:370 step（核心三步）</span>
+<span class="k">def</span> <span class="f">step</span>(self):
+    scheduler_output = self.scheduler.<span class="f">schedule</span>()                <span class="c"># 决定算什么 (381)</span>
+    model_output     = self.model_executor.<span class="f">execute_model</span>(...)  <span class="c"># 交 Worker 算 (382)</span>
+    engine_outputs   = self.scheduler.<span class="f">update_from_output</span>(...)  <span class="c"># 更新状态+产出 (395)</span>
+    <span class="k">return</span> engine_outputs  </div>
+
+  <h3 class="sub b">② Scheduler.schedule —— 连续批处理与 Chunked Prefill 的核心</h3>
+  <p style="font-size:13px;color:var(--ink2)">v1 调度器最妙的设计：<b>取消了 prefill/decode 阶段之分</b>，所有请求统一用 <code>num_computed_tokens</code> 追赶 <code>num_tokens</code>，一套逻辑同时覆盖连续批处理、Chunked Prefill、Prefix Cache、投机解码（<span class="fp" data-c="scheduler.py:252">scheduler.py:252</span>）。</p>
+  <div class="codeblk" data-lang="python"><span class="c"># scheduler.py:252 schedule（简化骨架）</span>
+<span class="k">def</span> <span class="f">schedule</span>(self):
+    token_budget = self.max_num_batched_tokens         <span class="c"># 本步 token 预算 (271)</span>
+    <span class="c"># —— 先调度正在解码的 RUNNING 队列 ——</span>
+    <span class="k">while</span> self.running <span class="k">and</span> token_budget &gt; 0:        <span class="c"># (283)</span>
+        request = ...
+        num_new_tokens = <span class="f">min</span>(request.num_tokens - request.num_computed_tokens,
+                             token_budget)              <span class="c"># (302)</span>
+        new_blocks = self.kv_cache_manager.<span class="f">allocate_slots</span>(request, ...)
+        <span class="k">if</span> new_blocks <span class="k">is</span> None:                       <span class="c"># KV 不够 → 抢占 (353)</span>
+            preempted = self.running.<span class="f">pop</span>()             <span class="c"># 踢掉最低优先级</span>
+            <span class="k">continue</span>                                  <span class="c"># continue 而非 break → 允许填空 (345)</span>
+    <span class="c"># —— 再调度等待中的 WAITING 队列 ——</span>
+    <span class="k">while</span> self.waiting <span class="k">and</span> len(running) &lt; max_num_running_reqs:  <span class="c"># (463)</span>
+        computed = self.kv_cache_manager.<span class="f">get_computed_blocks</span>(req)  <span class="c"># 查前缀缓存 (518)</span>
+        num_new_tokens = req.num_tokens - num_computed_tokens          <span class="c"># (567)</span>
+        <span class="k">if</span> <span class="k">not</span> chunked_prefill <span class="k">and</span> num_new_tokens &gt; token_budget:
+            <span class="k">break</span>                                                     <span class="c"># 不分块就不收 (574)</span>
+        num_new_tokens = <span class="f">min</span>(num_new_tokens, token_budget)            <span class="c"># Chunked Prefill (582)</span>
+        self.running.<span class="f">append</span>(req)                                       <span class="c"># 入 running (661)</span>
+    <span class="k">return</span> <span class="f">SchedulerOutput</span>(...)                                       <span class="c"># (762)</span>  </div>
+
+  <h3 class="sub" style="border-color:var(--pink)">③ 块哈希与前缀缓存命中 —— Prefix Cache 实现</h3>
+  <p style="font-size:13px;color:var(--ink2)">前缀缓存靠"链式块哈希 + 哈希表查找"实现。每个满块的 hash 由父块 hash 链式计算，保证相同前缀产生相同 hash 序列，因而能命中复用（<span class="fp" data-c="kv_cache_utils.py:525">kv_cache_utils.py:525</span>）。</p>
+  <div class="codeblk" data-lang="python"><span class="c"># kv_cache_utils.py:525 链式块哈希（仅满块）</span>
+<span class="k">def</span> <span class="f">hash_block_tokens</span>(parent_block_hash, curr_block_token_ids, extra_keys):
+    <span class="k">return</span> <span class="f">hash</span>((parent_block_hash, *curr_block_token_ids, *extra_keys))   <span class="c"># (550)</span>
+
+<span class="c"># single_type_kv_cache_manager.py:393 沿 hash 链查最长命中</span>
+<span class="k">def</span> <span class="f">find_longest_cache_hit</span>(block_hashes):
+    hit_blocks = []
+    <span class="k">for</span> h <span class="k">in</span> block_hashes:
+        block = self.block_pool.<span class="f">get_cached_block</span>(h)        <span class="c"># 查哈希表 (422 / block_pool:182)</span>
+        <span class="k">if</span> block <span class="k">is</span> None:
+            <span class="k">break</span>                                          <span class="c"># 首个 miss 即停 (427)</span>
+        hit_blocks.<span class="f">append</span>(block)
+    <span class="k">return</span> hit_blocks   <span class="c"># 命中块通过 touch() 增引用、复用其 KV，跳过重算</span>  </div>
+
+  <h3 class="sub c">④ GPUModelRunner.execute_model —— 前向到采样的全流程</h3>
+  <p style="font-size:13px;color:var(--ink2)">Worker 子进程里真正跑模型的地方。注意 PagedAttention 的 KV 物理读写并不在这里，而是下沉到具体 attention backend 的 forward（<span class="fp" data-c="gpu_model_runner.py:3109">gpu_model_runner.py:3109</span>）。</p>
+  <div class="codeblk" data-lang="python"><span class="c"># gpu_model_runner.py:3109 execute_model（简化）</span>
+<span class="k">def</span> <span class="f">execute_model</span>(self, scheduler_output):
+    self.<span class="f">_update_states</span>(scheduler_output)                 <span class="c"># 更新持久 batch (3138)</span>
+    inputs = self.<span class="f">_prepare_inputs</span>(scheduler_output)       <span class="c"># 拼输入+块表+采样索引 (3180)</span>
+    attn_metadata = self.<span class="f">_build_attention_metadata</span>(...)   <span class="c"># (3242)</span>
+    <span class="k">with</span> <span class="f">set_forward_context</span>(attn_metadata, ...):           <span class="c"># (3279)</span>
+        hidden = self.<span class="f">_model_forward</span>(...)                 <span class="c"># 前向，KV 读写在 backend (3291)</span>
+    logits = self.model.<span class="f">compute_logits</span>(hidden[idx])      <span class="c"># 取需采样位置算 logits (3327)</span>
+    <span class="c"># sample_tokens(3373) → _sample(3415)：</span>
+    <span class="k">if</span> spec_decode:
+        tokens = self.<span class="f">rejection_sampler</span>(logits, ...)       <span class="c"># 投机解码验证 (2747)</span>
+    <span class="k">else</span>:
+        tokens = self.<span class="f">sampler</span>(logits, sampling_metadata)   <span class="c"># greedy/温度/top-p/top-k (2736)</span>
+    <span class="k">return</span> <span class="f">ModelRunnerOutput</span>(token_ids=tokens, ...)        <span class="c"># 回传 EngineCore (3507)</span>  </div>
+
+  <h3 class="sub">推荐阅读顺序（新人上手）</h3>
+  <div class="card">
+  <div class="stack">
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">vllm/entrypoints/llm.py</div><div class="ds">从离线 LLM.generate 入手，最简单的同步路径，理解"请求→step→输出"骨架</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">vllm/v1/engine/llm_engine.py + core.py:step</div><div class="ds">看 step() 三步：schedule → execute → update，引擎的核心节拍</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">vllm/v1/core/sched/scheduler.py:schedule</div><div class="ds">连续批处理 + Chunked Prefill 的灵魂，理解 vLLM 为何高吞吐</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">vllm/v1/core/block_pool.py + kv_cache_manager.py</div><div class="ds">PagedAttention 与 Prefix Cache 的内存管理</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">vllm/v1/worker/gpu_model_runner.py:execute_model</div><div class="ds">前向到采样全流程，最重但最值得读</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">vllm/v1/attention/backends/flash_attn.py</div><div class="ds">看 KV 块的物理读写，PagedAttention 落地处</div></div></div>
+    <div class="hop"><span class="idx"></span><div class="meta"><div class="fn">vllm/v1/engine/async_llm.py + core_client.py</div><div class="ds">最后看在线版多进程与 ZMQ，理解前后端解耦</div></div></div>
+  </div>
+  </div>
+
+  <h3 class="sub" style="border-color:var(--red)">踩坑与注意事项</h3>
+  <div class="grid g2">
+    <div class="card"><b>v0 与 v1 共存</b><p style="margin:6px 0 0;font-size:12.8px;color:var(--ink2)"><code>vllm/engine/</code> 是旧版，<code>vllm/v1/</code> 是新版且为当前默认。读代码务必认准 <code>v1/</code>，否则会被旧逻辑误导。</p></div>
+    <div class="card"><b>"大脑"和"手脚"分离</b><p style="margin:6px 0 0;font-size:12.8px;color:var(--ink2)">EngineCore 做调度但<b>不做 GPU 计算</b>，计算全在 Worker 进程。看到 EngineCore 别期望找到矩阵乘。</p></div>
+    <div class="card"><b>PagedAttention 物理读写不在 model_runner</b><p style="margin:6px 0 0;font-size:12.8px;color:var(--ink2)">KV 的 slot 写入在各 attention backend 的 forward（如 flash_attn.py:665），不在 GPUModelRunner，找错地方会绕远。</p></div>
+    <div class="card"><b>默认值可能被平台覆盖</b><p style="margin:6px 0 0;font-size:12.8px;color:var(--ink2)"><code>block_size</code>、<code>max_num_batched_tokens</code> 等的 dataclass 默认值常被 <code>platforms/</code> 或 <code>EngineArgs</code> 在运行时重设，以实际生效值为准。</p></div>
+    <div class="card"><b>跨进程调试难</b><p style="margin:6px 0 0;font-size:12.8px;color:var(--ink2)">在线服务多进程 + ZMQ，断点调试困难。定位逻辑问题时优先用离线 <code>LLM</code>（单进程）复现。</p></div>
+    <div class="card"><b>num_computed_tokens 是调度核心状态</b><p style="margin:6px 0 0;font-size:12.8px;color:var(--ink2)">v1 没有 prefill/decode 标志位，请求进度全看它追赶 num_tokens。理解它才理解调度。</p></div>
+  </div>
+</section>
+
+<!-- ============ 7 任务与部署 ============ -->
+<section class="panel" id="deploy">
+  <h2 class="sec"><span class="n">7</span>支持的任务与部署形态</h2>
+  <p class="lead">vLLM 远不止"跑大模型对话"。同一个引擎用<b>两类运行器（runner）</b>覆盖全部任务：<b>generate runner</b>（文本生成 / 语音转写，走采样出 token）和 <b>pooling runner</b>（向量 Embedding / 重排序 Rerank / 打分 Score / 分类 Classify / 奖励 Reward，走 Pooler 出向量或分数，<b>不采样</b>）。下面给出每种任务的部署命令、代码执行路径与类关系。</p>
+
+  <div class="note b"><b>关键变化（本版本）：</b>旧的 <code>--task</code> 参数<b>已移除</b>，改为两段式 <code>--runner {auto|generate|pooling}</code> + <code>--convert {auto|embed|classify|reward}</code>（<span class="fp" data-c="config/model.py:113">config/model.py:113</span>）。默认 <code>auto</code>：vLLM 按模型架构<b>自动判定</b>（<span class="fp" data-c="config/model.py:505">_get_runner_type:505</span>），多数模型直接 <code>vllm serve &lt;model&gt;</code> 即可，无需手动指定。</div>
+
+  <h3 class="sub g">A · 任务全景（runner → task → endpoint）</h3>
+  <div class="svgwrap">
+  <svg viewBox="0 0 680 430" width="100%" font-family="-apple-system,PingFang SC,sans-serif">
+    <defs>
+      <marker id="d-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#888780" stroke-width="1.4" stroke-linecap="round"/></marker>
+    </defs>
+    <rect x="250" y="14" width="180" height="34" rx="8" fill="#2C2C2A"/><text x="340" y="36" text-anchor="middle" font-size="12.5" fill="#fff">vllm serve &lt;model&gt;</text>
+    <g font-size="12">
+    <rect x="90" y="84" width="200" height="40" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.7"/><text x="190" y="100" text-anchor="middle" font-weight="500" fill="#042C53">generate runner</text><text x="190" y="116" text-anchor="middle" font-size="11" fill="#185FA5">采样出 token</text>
+    <rect x="390" y="84" width="200" height="40" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.7"/><text x="490" y="100" text-anchor="middle" font-weight="500" fill="#04342C">pooling runner</text><text x="490" y="116" text-anchor="middle" font-size="11" fill="#0F6E56">Pooler 出向量/分数</text>
+    </g>
+    <g font-size="11.5">
+    <rect x="40" y="168" width="120" height="38" rx="7" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/><text x="100" y="184" text-anchor="middle" fill="#042C53">文本生成 generate</text><text x="100" y="199" text-anchor="middle" font-size="10" fill="#185FA5">/v1/chat · /v1/completions</text>
+    <rect x="172" y="168" width="120" height="38" rx="7" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/><text x="232" y="184" text-anchor="middle" fill="#042C53">语音转写 transcription</text><text x="232" y="199" text-anchor="middle" font-size="10" fill="#185FA5">/v1/audio/transcriptions</text>
+
+    <rect x="330" y="168" width="106" height="38" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/><text x="383" y="184" text-anchor="middle" fill="#04342C">Embedding</text><text x="383" y="199" text-anchor="middle" font-size="10" fill="#0F6E56">/v1/embeddings</text>
+    <rect x="444" y="168" width="106" height="38" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/><text x="497" y="184" text-anchor="middle" fill="#04342C">Score / Rerank</text><text x="497" y="199" text-anchor="middle" font-size="10" fill="#0F6E56">/v1/score · /rerank</text>
+    <rect x="558" y="168" width="106" height="38" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/><text x="611" y="184" text-anchor="middle" fill="#04342C">Classify</text><text x="611" y="199" text-anchor="middle" font-size="10" fill="#0F6E56">/classify</text>
+    <rect x="330" y="218" width="106" height="38" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/><text x="383" y="234" text-anchor="middle" fill="#04342C">Reward</text><text x="383" y="249" text-anchor="middle" font-size="10" fill="#0F6E56">convert reward</text>
+    <rect x="444" y="218" width="120" height="38" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/><text x="504" y="234" text-anchor="middle" fill="#04342C">通用 Pooling</text><text x="504" y="249" text-anchor="middle" font-size="10" fill="#0F6E56">/pooling（token级）</text>
+    </g>
+    <g stroke="#888780" stroke-width="1.3" fill="none">
+      <path d="M300 48 C220 60 200 70 190 82" marker-end="url(#d-ah)"/>
+      <path d="M380 48 C460 60 480 70 490 82" marker-end="url(#d-ah)"/>
+      <path d="M150 124 C120 145 110 150 100 166" marker-end="url(#d-ah)"/>
+      <path d="M210 124 C225 145 228 150 232 166" marker-end="url(#d-ah)"/>
+      <path d="M450 124 C410 145 395 150 383 166" marker-end="url(#d-ah)"/>
+      <path d="M490 124 L497 166" marker-end="url(#d-ah)"/>
+      <path d="M530 124 C570 145 595 150 611 166" marker-end="url(#d-ah)"/>
+    </g>
+    <text x="40" y="300" font-size="12" font-weight="500" fill="#5b6470">部署枚举来源：</text>
+    <text x="40" y="320" font-size="11.5" fill="#5b6470">· GenerationTask = generate | transcription  （vllm/tasks.py:5）</text>
+    <text x="40" y="338" font-size="11.5" fill="#5b6470">· PoolingTask = embed | classify | score | token_embed | token_classify | plugin  （tasks.py:8）</text>
+    <text x="40" y="356" font-size="11.5" fill="#5b6470">· ConvertType = none | embed | classify | reward | mm_encoder_only  （config/model.py:78）</text>
+    <text x="40" y="374" font-size="11.5" fill="#5b6470">· rerank 复用 score 的 handler（ServingScores.do_rerank）；多模态是模型能力，可叠加在任一 runner 上</text>
+  </svg>
+  </div>
+
+  <h3 class="sub c">B · 各任务部署命令（举例）</h3>
+  <div class="codeblk" data-lang="bash"><span class="c"># ① 大模型对话 / 文本生成（generate runner，自动判定）</span>
+vllm serve Qwen/Qwen2.5-7B-Instruct
+<span class="c">#   → /v1/chat/completions  /v1/completions</span>
+
+<span class="c"># ② Embedding 向量（pooling runner，多数嵌入模型自动识别）</span>
+vllm serve Qwen/Qwen3-Embedding-0.6B
+<span class="c">#   显式写法：把任意模型改造成嵌入头</span>
+vllm serve &lt;model&gt; --runner pooling --convert embed
+<span class="c">#   → /v1/embeddings</span>
+
+<span class="c"># ③ Rerank 重排序 / Score 打分（cross-encoder 打分模型）</span>
+vllm serve BAAI/bge-reranker-v2-m3 --runner pooling
+<span class="c">#   → /rerank  /v1/rerank  /v2/rerank  /score  /v1/score</span>
+
+<span class="c"># ④ 分类 Classify</span>
+vllm serve &lt;classifier-model&gt; --runner pooling --convert classify
+<span class="c">#   → /classify</span>
+
+<span class="c"># ⑤ 奖励模型 Reward（RLHF 打分）</span>
+vllm serve &lt;reward-model&gt; --runner pooling --convert reward
+
+<span class="c"># ⑥ 语音转写 Transcription（generate runner 下的语音任务）</span>
+vllm serve openai/whisper-large-v3
+<span class="c">#   → /v1/audio/transcriptions  /v1/audio/translations</span>
+  </div>
+
+  <h3 class="sub b">C · endpoint → handler 映射</h3>
+  <table>
+    <tr><th>endpoint</th><th>路由位置</th><th>handler 类</th><th>handler 文件</th><th>runner</th></tr>
+    <tr><td>/v1/chat/completions</td><td><span class="fp" data-c="entrypoints/openai/api_server.py:478">api_server.py:478</span></td><td>OpenAIServingChat</td><td><span class="fp" data-c="entrypoints/openai/serving_chat.py:87">openai/serving_chat.py</span></td><td><span class="pill">generate</span></td></tr>
+    <tr><td>/v1/completions</td><td><span class="fp" data-c="entrypoints/openai/api_server.py:519">api_server.py:519</span></td><td>OpenAIServingCompletion</td><td><span class="fp" data-c="entrypoints/openai/serving_completion.py:49">openai/serving_completion.py</span></td><td><span class="pill">generate</span></td></tr>
+    <tr><td>/v1/audio/transcriptions</td><td><span class="fp" data-c="entrypoints/openai/api_server.py:559">api_server.py:559</span></td><td>OpenAIServingTranscription</td><td><span class="fp" data-c="entrypoints/openai/serving_transcription.py:31">openai/serving_transcription.py</span></td><td><span class="pill">generate</span></td></tr>
+    <tr><td>/v1/embeddings</td><td><span class="fp" data-c="entrypoints/pooling/embed/api_router.py:26">pooling/embed/api_router.py:26</span></td><td>OpenAIServingEmbedding</td><td><span class="fp" data-c="entrypoints/pooling/embed/serving.py:603">pooling/embed/serving.py</span></td><td><span class="pill" style="background:var(--teal-bg);color:var(--teal)">pooling</span></td></tr>
+    <tr><td>/rerank · /v1/rerank · /v2/rerank · /score</td><td><span class="fp" data-c="entrypoints/pooling/score/api_router.py:86">pooling/score/api_router.py:86</span></td><td>ServingScores<br><span class="hint">do_rerank / create_score</span></td><td><span class="fp" data-c="entrypoints/pooling/score/serving.py:48">pooling/score/serving.py</span></td><td><span class="pill" style="background:var(--teal-bg);color:var(--teal)">pooling</span></td></tr>
+    <tr><td>/classify</td><td><span class="fp" data-c="entrypoints/pooling/classify/api_router.py:24">pooling/classify/api_router.py:24</span></td><td>ServingClassification</td><td><span class="fp" data-c="entrypoints/pooling/classify/serving.py:178">pooling/classify/serving.py</span></td><td><span class="pill" style="background:var(--teal-bg);color:var(--teal)">pooling</span></td></tr>
+    <tr><td>/pooling</td><td><span class="fp" data-c="entrypoints/pooling/pooling/api_router.py:27">pooling/pooling/api_router.py:27</span></td><td>OpenAIServingPooling</td><td><span class="fp" data-c="entrypoints/pooling/pooling/serving.py:50">pooling/pooling/serving.py</span></td><td><span class="pill" style="background:var(--teal-bg);color:var(--teal)">pooling</span></td></tr>
+  </table>
+
+  <h3 class="sub">D · 两条执行路径对比（命令执行后代码怎么跑）</h3>
+  <div class="svgwrap">
+  <svg viewBox="0 0 680 360" width="100%" font-family="-apple-system,PingFang SC,sans-serif">
+    <defs>
+      <marker id="d2-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linecap="round"/></marker>
+    </defs>
+    <text x="160" y="22" text-anchor="middle" font-size="13" font-weight="500" fill="#185FA5">generate 路径（对话/补全）</text>
+    <text x="520" y="22" text-anchor="middle" font-size="13" font-weight="500" fill="#0F6E56">pooling 路径（embed/rerank/classify）</text>
+    <line x1="340" y1="34" x2="340" y2="350" stroke="#e6e8eb" stroke-width="1"/>
+    <g font-size="11.5" text-anchor="middle">
+    <rect x="40" y="40" width="240" height="36" rx="7" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="160" y="62" fill="#042C53">Serving handler.create_xxx</text>
+    <rect x="40" y="96" width="240" height="36" rx="7" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="160" y="118" fill="#042C53">构造 SamplingParams</text>
+    <rect x="40" y="152" width="240" height="36" rx="7" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="160" y="174" fill="#042C53">engine_client.generate()</text>
+    <rect x="40" y="208" width="240" height="36" rx="7" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="160" y="230" fill="#042C53">前向 → compute_logits → Sampler</text>
+    <rect x="40" y="264" width="240" height="36" rx="7" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.6"/><text x="160" y="286" fill="#042C53">出 token → detokenize → 文本</text>
+
+    <rect x="400" y="40" width="240" height="36" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="520" y="62" fill="#04342C">Serving handler.create_xxx</text>
+    <rect x="400" y="96" width="240" height="36" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="520" y="118" fill="#04342C">构造 PoolingParams</text>
+    <rect x="400" y="152" width="240" height="36" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="520" y="174" fill="#04342C">engine_client.encode()</text>
+    <rect x="400" y="208" width="240" height="36" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="520" y="230" fill="#04342C">前向 → Pooler.forward（CLS/MEAN/LAST）</text>
+    <rect x="400" y="264" width="240" height="36" rx="7" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="520" y="286" fill="#04342C">出 向量/分数 → 编码为响应</text>
+    </g>
+    <g stroke="#5b6470" stroke-width="1.3" fill="none">
+      <path d="M160 76 L160 94" marker-end="url(#d2-ah)"/><path d="M160 132 L160 150" marker-end="url(#d2-ah)"/><path d="M160 188 L160 206" marker-end="url(#d2-ah)"/><path d="M160 244 L160 262" marker-end="url(#d2-ah)"/>
+      <path d="M520 76 L520 94" marker-end="url(#d2-ah)"/><path d="M520 132 L520 150" marker-end="url(#d2-ah)"/><path d="M520 188 L520 206" marker-end="url(#d2-ah)"/><path d="M520 244 L520 262" marker-end="url(#d2-ah)"/>
+    </g>
+    <text x="160" y="326" text-anchor="middle" font-size="10.5" fill="#185FA5">关键分叉：SamplingParams + generate</text>
+    <text x="520" y="326" text-anchor="middle" font-size="10.5" fill="#0F6E56">关键分叉：PoolingParams + encode（不采样）</text>
+  </svg>
+  </div>
+  <div class="note g">一句话区分：<b>所有"生成文字"的任务走 generate（SamplingParams → engine.generate → Sampler）</b>；<b>所有"出向量或分数"的任务走 pooling（PoolingParams → engine.encode → Pooler）</b>。两条路共用同一套调度器、KV、Worker 进程，只在"出口"分叉。</div>
+
+  <h3 class="sub g">E · 类关系（pooling 任务族）</h3>
+  <div class="svgwrap">
+  <svg viewBox="0 0 680 400" width="100%" font-family="-apple-system,PingFang SC,sans-serif">
+    <defs>
+      <marker id="d3-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linecap="round"/></marker>
+    </defs>
+    <g font-size="12" text-anchor="middle">
+    <rect x="250" y="20" width="180" height="44" rx="8" fill="#F1EFE8" stroke="#5F5E5A" stroke-width="0.6"/><text x="340" y="38" font-weight="500" fill="#2C2C2A">OpenAIServing</text><text x="340" y="55" font-size="10.5" fill="#5F5E5A">基类 serving_engine.py:228</text>
+
+    <rect x="30" y="110" width="150" height="50" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="105" y="130" font-weight="500" fill="#04342C">OpenAIServingEmbedding</text><text x="105" y="147" font-size="10" fill="#0F6E56">embed/serving.py:603</text>
+    <rect x="195" y="110" width="150" height="50" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="270" y="130" font-weight="500" fill="#04342C">ServingScores</text><text x="270" y="147" font-size="10" fill="#0F6E56">score/serving.py:48</text>
+    <rect x="360" y="110" width="150" height="50" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="435" y="130" font-weight="500" fill="#04342C">ServingClassification</text><text x="435" y="147" font-size="10" fill="#0F6E56">classify/serving.py:178</text>
+    <rect x="525" y="110" width="135" height="50" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.6"/><text x="592" y="130" font-weight="500" fill="#04342C">OpenAIServingPooling</text><text x="592" y="147" font-size="10" fill="#0F6E56">pooling/serving.py:50</text>
+
+    <rect x="240" y="220" width="200" height="44" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/><text x="340" y="238" font-weight="500" fill="#26215C">engine_client.encode()</text><text x="340" y="255" font-size="10.5" fill="#534AB7">统一 pooling 入口</text>
+
+    <rect x="180" y="320" width="150" height="50" rx="8" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="255" y="340" font-weight="500" fill="#4A1B0C">Pooler（抽象）</text><text x="255" y="357" font-size="10" fill="#993C1D">pooler/abstract.py:16</text>
+    <rect x="350" y="320" width="160" height="50" rx="8" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/><text x="430" y="337" font-weight="500" fill="#4A1B0C">CLSPool/MeanPool/LastPool</text><text x="430" y="354" font-size="10" fill="#993C1D">pooler/seqwise/methods.py</text>
+    </g>
+    <g stroke="#5b6470" stroke-width="1.2" fill="none">
+      <path d="M300 64 C200 85 130 95 105 108" marker-end="url(#d3-ah)"/>
+      <path d="M325 64 C300 85 280 95 270 108" marker-end="url(#d3-ah)"/>
+      <path d="M360 64 C400 85 420 95 435 108" marker-end="url(#d3-ah)"/>
+      <path d="M390 64 C500 85 570 95 592 108" marker-end="url(#d3-ah)"/>
+      <path d="M105 160 C105 195 240 205 290 218" marker-end="url(#d3-ah)"/>
+      <path d="M270 160 C290 190 320 200 330 218" marker-end="url(#d3-ah)"/>
+      <path d="M435 160 C420 190 370 200 360 218" marker-end="url(#d3-ah)"/>
+      <path d="M592 160 C592 195 450 205 400 218" marker-end="url(#d3-ah)"/>
+      <path d="M320 264 C290 290 270 300 255 318" marker-end="url(#d3-ah)"/>
+    </g>
+    <path d="M330 345 L348 345" stroke="#5b6470" stroke-width="1.2" fill="none" marker-end="url(#d3-ah)"/>
+    <text x="40" y="200" font-size="10.5" fill="#8a929e">四个 handler 都继承 OpenAIServing，都构造 PoolingParams 调 encode</text>
+    <text x="346" y="300" font-size="10.5" fill="#8a929e">Worker 前向后由 Pooler 聚合隐藏态</text>
+  </svg>
+  </div>
+  <div class="note">注：rerank 没有独立 handler——它和 score 共用 <code>ServingScores</code>，仅入口方法不同（<code>do_rerank</code> vs <code>create_score</code>，<span class="fp" data-c="entrypoints/pooling/score/serving.py:385">score/serving.py:385</span>）；cross-encoder 模型在 <code>_run_scoring</code> 内通过 <code>is_cross_encoder</code> 判定（<span class="fp" data-c="entrypoints/pooling/score/serving.py:321">321</span>）。Pooler 的聚合方式由 <code>SequencePoolingType = CLS | LAST | MEAN</code> 决定（<span class="fp" data-c="config/pooler.py:14">config/pooler.py:14</span>）。</div>
+</section>
+
+</div>
+<div class="copyok" id="copyok">已复制路径</div>
+<script>
+const tabs=document.getElementById('tabs');
+tabs.addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  document.querySelectorAll('nav.tabs button').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');
+  document.getElementById(b.dataset.t).classList.add('active');
+  window.scrollTo({top:0,behavior:'smooth'});
+});
+function showCopy(){const c=document.getElementById('copyok');c.classList.add('show');setTimeout(()=>c.classList.remove('show'),1200);}
+document.addEventListener('click',e=>{
+  const fp=e.target.closest('.fp'); if(!fp)return;
+  if(fp.dataset.go){
+    document.querySelector('nav.tabs button[data-t="'+fp.dataset.go+'"]').click();return;
+  }
+  const txt=fp.dataset.c||fp.textContent.trim();
+  if(navigator.clipboard){navigator.clipboard.writeText('vllm/'+txt).then(showCopy).catch(showCopy);}else{showCopy();}
+});
+function filterDir(){
+  const q=document.getElementById('dirSearch').value.toLowerCase();
+  ['dirList','dirList2','dirList3'].forEach(id=>{
+    document.getElementById(id).querySelectorAll('.dir').forEach(d=>{
+      const hit=d.textContent.toLowerCase().includes(q);
+      d.style.display=hit?'':'none';
+      if(q&&hit)d.setAttribute('open','');else if(q)d.removeAttribute('open');
+    });
+  });
+}
+document.getElementById('dirSearch').addEventListener('input',filterDir);
+</script>
+</body>
+</html>
